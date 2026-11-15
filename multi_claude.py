@@ -107,10 +107,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
     border-bottom: 1px solid var(--border);
     font-size: 12px;
     flex-shrink: 0;
-    cursor: pointer;
     gap: 8px;
     transition: background 0.15s;
   }
+  .panel-header[draggable="true"] { cursor: grab; }
+  .panel-header[draggable="true"]:active { cursor: grabbing; }
+  .panel.dragging { opacity: 0.4; }
+  .panel.drag-over { outline: 2px solid var(--accent); outline-offset: -2px; }
   .panel-header .title {
     font-weight: bold;
     white-space: nowrap;
@@ -242,6 +245,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 var panels = [];
 var activePanelIdx = -1;
 var panelCounter = 0;
+var dragSrcIdx = -1;
 
 // ── Layout ───────────────────────────────────────────────────────────────
 
@@ -271,11 +275,53 @@ function createPanel(panelId, projectDir, model, name) {
   var displayName = name || ('Claude ' + panelId + ' \u2014 ' + dn);
 
   el.innerHTML =
-    '<div class="panel-header" onclick="setActivePanel(\'' + panelId + '\')">' +
+    '<div class="panel-header" draggable="true" onclick="setActivePanel(\'' + panelId + '\')">' +
       '<span class="title" ondblclick="renamePanel(\'' + panelId + '\', event)">' + esc(displayName) + '</span>' +
       '<span class="status disconnected">connecting</span>' +
     '</div>' +
     '<div class="panel-body" id="term-' + panelId + '"></div>';
+
+  // Drag-to-reorder handlers
+  el.addEventListener('dragstart', function(e) {
+    dragSrcIdx = panels.findIndex(function(p) { return p.id === panelId; });
+    el.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+  });
+  el.addEventListener('dragend', function() {
+    el.classList.remove('dragging');
+    // Clean up any lingering drag-over highlights
+    document.querySelectorAll('.panel.drag-over').forEach(function(p) {
+      p.classList.remove('drag-over');
+    });
+  });
+  el.addEventListener('dragover', function(e) {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    el.classList.add('drag-over');
+  });
+  el.addEventListener('dragleave', function() {
+    el.classList.remove('drag-over');
+  });
+  el.addEventListener('drop', function(e) {
+    e.preventDefault();
+    el.classList.remove('drag-over');
+    var targetIdx = panels.findIndex(function(p) { return p.id === panelId; });
+    if (dragSrcIdx < 0 || dragSrcIdx === targetIdx) return;
+    // Reorder the panels array
+    var moved = panels.splice(dragSrcIdx, 1)[0];
+    panels.splice(targetIdx, 0, moved);
+    // Reorder DOM to match
+    var container = document.getElementById('panels');
+    panels.forEach(function(p) { container.appendChild(p.element); });
+    // Update active index
+    activePanelIdx = panels.findIndex(function(p) { return p.element.classList.contains('active'); });
+    saveLayout();
+    // Refit terminals after reorder
+    setTimeout(function() {
+      panels.forEach(function(p) { if (p.fitAddon) p.fitAddon.fit(); });
+    }, 50);
+    dragSrcIdx = -1;
+  });
 
   container.appendChild(el);
 
