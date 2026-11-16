@@ -8,26 +8,49 @@ Run this file and open http://localhost:8765 in your browser.
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
+import logging
 import os
 import shlex
 import shutil
 import sys
 import threading
+import time
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from winpty import PtyProcess
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+log = logging.getLogger("multi_claude")
 
 app = FastAPI()
 
 CLAUDE_CLI = shutil.which("claude")
+_server_start = time.time()
+
+# Tracks currently-alive PTY sessions: panel_id → {start, dir}
+_active_ptys: dict = {}
+# Circular log of notable events (session deaths, spawn errors)
+_event_log: collections.deque = collections.deque(maxlen=100)
+# Thread safety for shared state
+_state_lock = threading.Lock()
+MAX_PANELS = 16
+
+
+def _log_event(kind: str, detail: str) -> None:
+    _event_log.append({"t": time.time(), "kind": kind, "detail": detail})
+    log.info("[%s] %s", kind, detail)
 
 
 @app.get("/")
 async def index():
+    static = Path(__file__).parent / "static" / "index.html"
+    if static.exists():
+        return HTMLResponse(static.read_text(encoding="utf-8"))
     return HTMLResponse(HTML_PAGE)
 
 
@@ -35,6 +58,47 @@ async def index():
 async def get_cwd():
     """Return the server's current working directory for modal default."""
     return {"cwd": str(Path.cwd())}
+
+
+@app.get("/api/models")
+async def get_models():
+    """Return the list of available Claude models for the add-panel dropdown."""
+    return {"models": [
+        {"id": "claude-sonnet-4-6", "label": "Sonnet 4.6 (default)"},
+        {"id": "claude-opus-4-6", "label": "Opus 4.6"},
+        {"id": "claude-haiku-4-5", "label": "Haiku 4.5"},
+        {"id": "sonnet", "label": "Sonnet (shorthand)"},
+        {"id": "opus", "label": "Opus (shorthand)"},
+        {"id": "haiku", "label": "Haiku (shorthand)"},
+    ]}
+
+
+@app.get("/health")
+async def health_check():
+    """Lightweight liveness probe for the client-side crash watchdog."""
+    return {"ok": True, "uptime": round(time.time() - _server_start, 1)}
+
+
+@app.get("/diagnostics")
+async def diagnostics():
+    """Full diagnostic snapshot: server state, active PTY sessions, event log."""
+    with _state_lock:
+        active_ptys_snap = dict(_active_ptys)
+    return {
+        "server": {
+            "uptime": round(time.time() - _server_start, 1),
+            "active_ptys": len(active_ptys_snap),
+            "pid": os.getpid(),
+        },
+        "sessions": [
+            {"panel_id": k, "dir": v["dir"], "age": round(time.time() - v["start"], 1)}
+            for k, v in active_ptys_snap.items()
+        ],
+        "events": [
+            {"t": round(e["t"], 3), "kind": e["kind"], "detail": e["detail"]}
+            for e in list(_event_log)
+        ],
+    }
 
 
 @app.post("/restart")
@@ -45,6 +109,13 @@ async def restart_server():
         argv = sys.argv[:]
         if "--no-browser" not in argv:
             argv.append("--no-browser")
+        with _state_lock:
+            ptys = list(_pty_handles.values())
+        for pty in ptys:
+            try:
+                pty.terminate()
+            except Exception:
+                pass
         os.execv(sys.executable, [sys.executable] + argv)
 
     asyncio.ensure_future(_do_restart())
@@ -100,6 +171,12 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
         await websocket.close()
         return
 
+    with _state_lock:
+        if len(_active_ptys) >= MAX_PANELS:
+            await websocket.send_json({"type": "error", "text": f"Panel limit ({MAX_PANELS}) reached."})
+            await websocket.close()
+            return
+
     env = os.environ.copy()
     env.pop("CLAUDECODE", None)
 
@@ -120,6 +197,9 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
         await websocket.close()
         return
 
+    with _state_lock:
+        _active_ptys[panel_id] = {"start": time.time(), "dir": resolved_dir}
+
     loop = asyncio.get_running_loop()
     closed = threading.Event()
 
@@ -139,10 +219,13 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
                         )
                 except EOFError:
                     break
-                except Exception:
+                except Exception as exc:
+                    log.warning("PTY read error on %s: %s", panel_id[:8], exc)
                     break
         finally:
             if not closed.is_set():
+                # PTY died without the user asking for it — log for diagnostics
+                _log_event("session_died", f"{panel_id[:8]} in {resolved_dir}")
                 asyncio.run_coroutine_threadsafe(safe_close(websocket), loop)
 
     async def safe_close(ws):
@@ -166,12 +249,13 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
                 text = msg["text"]
                 try:
                     ctrl = json.loads(text)
-                    if ctrl.get("type") == "resize":
-                        try:
-                            pty.setwinsize(ctrl["rows"], ctrl["cols"])
-                        except Exception:
-                            pass
-                        continue
+                    if isinstance(ctrl, dict):
+                        if ctrl.get("type") == "resize":
+                            try:
+                                pty.setwinsize(ctrl["rows"], ctrl["cols"])
+                            except Exception:
+                                pass
+                            continue
                 except (json.JSONDecodeError, KeyError):
                     pass
                 pty.write(text)
@@ -185,6 +269,8 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
         pass
     finally:
         closed.set()
+        with _state_lock:
+            _active_ptys.pop(panel_id, None)
         try:
             pty.terminate()
         except Exception:
@@ -431,9 +517,84 @@ HTML_PAGE = r"""<!DOCTYPE html>
     border-radius: 3px;
     border: 1px solid var(--border);
   }
+
+  #crash-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 14px;
+    background: #5c1a00;
+    border-bottom: 2px solid #e94560;
+    color: #ffb3a0;
+    font-size: 13px;
+    flex-shrink: 0;
+    gap: 10px;
+    z-index: 100;
+    animation: banner-pulse 2s ease-in-out infinite;
+  }
+  #crash-banner.visible { display: flex; }
+  #crash-banner .crash-msg { flex: 1; }
+  #crash-banner .crash-actions { display: flex; gap: 8px; }
+  #crash-banner button {
+    padding: 3px 10px;
+    border: 1px solid #e94560;
+    background: transparent;
+    color: #ffb3a0;
+    border-radius: var(--radius);
+    cursor: pointer;
+    font-size: 12px;
+  }
+  #crash-banner button:hover { background: #e9456040; }
+  @keyframes banner-pulse {
+    0%, 100% { border-bottom-color: #e94560; }
+    50% { border-bottom-color: #ff7055; }
+  }
+
+  .diag-section-hdr {
+    font-size: 10px; letter-spacing: 0.08em; color: var(--text-dim);
+    padding: 10px 0 4px; border-bottom: 1px solid var(--border);
+    margin-bottom: 4px; text-transform: uppercase;
+  }
+  .diag-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 5px 0; font-size: 13px;
+    border-bottom: 1px solid #ffffff08;
+  }
+  .diag-dot {
+    width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  }
+  .diag-dot.ok  { background: #53d769; }
+  .diag-dot.warn { background: #f0a500; }
+  .diag-dot.err { background: #e94560; }
+  .diag-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diag-meta  { color: var(--text-dim); font-size: 11px; flex-shrink: 0; }
+  .diag-fix-btn {
+    padding: 2px 8px; border: 1px solid var(--accent);
+    background: transparent; color: var(--accent);
+    border-radius: var(--radius); cursor: pointer; font-size: 11px; flex-shrink: 0;
+  }
+  .diag-fix-btn:hover { background: var(--accent); color: white; }
+  .diag-event-log {
+    font-family: monospace; font-size: 11px; color: var(--text-dim);
+    max-height: 110px; overflow-y: auto;
+    background: #0005; border-radius: 4px; padding: 6px 8px; margin-top: 4px;
+  }
+  .diag-event-log div { padding: 1px 0; }
+  .diag-summary {
+    padding: 8px 10px; border-radius: 6px; font-size: 12px; margin-top: 10px;
+    background: #5c1a0040; border: 1px solid #e9456040; color: #ffb3a0;
+  }
 </style>
 </head>
 <body>
+
+<div id="crash-banner">
+  <span class="crash-msg">&#x26A0; Server offline &mdash; <span id="crash-elapsed">waiting&hellip;</span></span>
+  <span class="crash-actions">
+    <button onclick="runDiagnostics()">Diagnose &amp; Fix</button>
+    <button onclick="location.reload()">Reload page</button>
+  </span>
+</div>
 
 <div id="header">
   <h1>Multi-Claude Terminal</h1>
@@ -454,7 +615,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <button onclick="restartActivePanel()">Restart</button>
     <span class="sep"></span>
     <button id="broadcast-btn" onclick="toggleBroadcast()" title="Send keystrokes to ALL panels simultaneously">Broadcast</button>
-    <button onclick="changeFontSize(-1)" title="Decrease font size (all panels)">A&#x2212;</button>
+    <button id="crosstab-btn" onclick="toggleCrossTab()" title="Relay keystrokes to panels in ALL browser tabs (Ctrl+Shift+T)">Cross-tab</button>
+<button onclick="changeFontSize(-1)" title="Decrease font size (all panels)">A&#x2212;</button>
     <button onclick="changeFontSize(1)" title="Increase font size (all panels)">A+</button>
     <span class="sep"></span>
     <button onclick="promptSaveLayout()">Save Layout</button>
@@ -478,22 +640,25 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <kbd>Ctrl+Shift+R</kbd> restart &nbsp;
   <kbd>Ctrl+Shift+&rarr;/&larr;</kbd> next/prev &nbsp;
   <kbd>Ctrl+F</kbd> search &nbsp;
+  <kbd>Ctrl+Shift+T</kbd> cross-tab &nbsp;
   Dbl-click title to rename &bull; Drag header to reorder
 </div>
 
 <script>
 // ── State ─────────────────────────────────────────────────────────────────────
 let panels = [];
-let activePanelIdx = -1;
+let activePanelId = null;
 let dragSrcIdx = -1;
 let broadcastMode = false;
-let currentFontSize = 13;
+let crossTabMode = false;
+let currentFontSize = (function(){ try{ var s=parseInt(localStorage.getItem('mcFontSize'),10); return s>=8&&s<=24?s:13; }catch(e){return 13;} })();
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 
 function genId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
+
 
 function esc(text) {
   return String(text)
@@ -506,6 +671,48 @@ function esc(text) {
 function updatePanelStatus(panel, text, cls) {
   const el = panel.element.querySelector('.status');
   if (el) { el.textContent = text; el.className = 'status ' + cls; }
+}
+
+// ── Cross-Tab Communication (BroadcastChannel) ────────────────────────────────
+//
+// All browser tabs pointing at the same localhost:8765 share the same origin,
+// so BroadcastChannel works as a zero-server-change message bus between them.
+//
+// Protocol messages (all carry { from: TAB_ID }):
+//   keystroke     – cross-tab broadcast: { data: string }
+
+const TAB_ID = (function() {
+  let id = sessionStorage.getItem('mcTabId');
+  if (!id) { id = genId(); sessionStorage.setItem('mcTabId', id); }
+  return id;
+})();
+
+const bc = (function() {
+  try { return new BroadcastChannel('multi-claude'); } catch(e) { return null; }
+})();
+
+if (bc) {
+  bc.onmessage = function(e) {
+    const msg = e.data;
+    if (!msg || msg.from === TAB_ID) return;
+
+    switch (msg.type) {
+      case 'keystroke':
+        if (crossTabMode) {
+          panels.forEach(function(p) {
+            if (p.ws && p.ws.readyState === WebSocket.OPEN) p.ws.send(msg.data);
+          });
+        }
+        break;
+    }
+  };
+}
+
+function toggleCrossTab() {
+  crossTabMode = !crossTabMode;
+  const btn = document.getElementById('crosstab-btn');
+  btn.classList.toggle('active', crossTabMode);
+  btn.textContent = crossTabMode ? '\u{1F310} Cross-tab ON' : 'Cross-tab';
 }
 
 // ── WebSocket (extracted helper — fixes duplicate-handler bug) ────────────────
@@ -531,6 +738,10 @@ function connectWebSocket(panel, retryCount) {
       });
     } else if (ws.readyState === WebSocket.OPEN) {
       ws.send(data);
+    }
+    // Relay to panels in all other browser tabs when cross-tab mode is on
+    if (crossTabMode && bc) {
+      bc.postMessage({ type: 'keystroke', from: TAB_ID, data: data });
     }
   });
 
@@ -578,7 +789,8 @@ function connectWebSocket(panel, retryCount) {
     const delay = Math.min(30000, 1000 * Math.pow(2, retryCount));
     const secs = Math.round(delay / 1000);
     updatePanelStatus(panel, secs > 1 ? 'retry ' + secs + 's' : 'reconnecting\u2026', 'disconnected');
-    setTimeout(function() {
+    panel._reconnectTimer = setTimeout(function() {
+      panel._reconnectTimer = null;
       if (!panel.manualClose) connectWebSocket(panel, retryCount + 1);
     }, delay);
   };
@@ -590,6 +802,7 @@ function connectWebSocket(panel, retryCount) {
     alreadyClosed = true;
     dataDispose.dispose();
     resizeDispose.dispose();
+    if (panel._reconnectTimer) { clearTimeout(panel._reconnectTimer); panel._reconnectTimer = null; }
     ws.close();
   };
 }
@@ -648,7 +861,6 @@ function createPanel(panelId, projectDir, model, name, flags) {
     panels.splice(targetIdx, 0, moved);
     const c = document.getElementById('panels');
     panels.forEach(function(p) { c.appendChild(p.element); });
-    activePanelIdx = panels.findIndex(function(p) { return p.element.classList.contains('active'); });
     saveLayout();
     setTimeout(function() { panels.forEach(function(p) { if (p.fitAddon) p.fitAddon.fit(); }); }, 50);
     dragSrcIdx = -1;
@@ -712,53 +924,59 @@ function createPanel(panelId, projectDir, model, name, flags) {
 }
 
 function setActivePanel(panelId) {
-  activePanelIdx = panels.findIndex(function(p) { return p.id === panelId; });
-  panels.forEach(function(p, i) {
-    p.element.classList.toggle('active', i === activePanelIdx);
+  activePanelId = panelId;
+  panels.forEach(function(p) {
+    p.element.classList.toggle('active', p.id === activePanelId);
   });
-  if (activePanelIdx >= 0) panels[activePanelIdx].term.focus();
+  var ap = panels.find(function(p) { return p.id === activePanelId; });
+  if (ap) ap.term.focus();
 }
 
 function removeActivePanel() {
-  // Guard: nothing to remove, or bad index
-  if (panels.length === 0 || activePanelIdx < 0 || activePanelIdx >= panels.length) return;
-  const panel = panels[activePanelIdx];
+  var panel = activePanelId ? panels.find(function(p) { return p.id === activePanelId; }) : null;
+  if (!panel) return;
+  if (!confirm('Close "' + panel.name + '"? The Claude session will be terminated.')) return;
   panel.manualClose = true;
   if (panel.closeWs) panel.closeWs();
   panel.term.dispose();
   panel.element.remove();
-  panels.splice(activePanelIdx, 1);
-  if (activePanelIdx >= panels.length) activePanelIdx = panels.length - 1;
+  var idx = panels.indexOf(panel);
+  panels.splice(idx, 1);
   if (panels.length > 0) {
-    setActivePanel(panels[activePanelIdx].id);
+    var newIdx = Math.min(idx, panels.length - 1);
+    setActivePanel(panels[newIdx].id);
   } else {
-    activePanelIdx = -1;
+    activePanelId = null;
   }
   updateLayout();
   panels.length === 0 ? clearLayout() : saveLayout();
 }
 
 function stopActivePanel() {
-  if (activePanelIdx < 0 || activePanelIdx >= panels.length) return;
-  const panel = panels[activePanelIdx];
+  var panel = activePanelId ? panels.find(function(p) { return p.id === activePanelId; }) : null;
+  if (!panel) return;
   panel.manualClose = true;
   if (panel.closeWs) panel.closeWs();
 }
 
 function restartActivePanel() {
-  if (activePanelIdx < 0 || activePanelIdx >= panels.length) return;
-  const panel = panels[activePanelIdx];
+  var panel = activePanelId ? panels.find(function(p) { return p.id === activePanelId; }) : null;
+  if (!panel) return;
   panel.manualClose = false;
-  if (panel.closeWs) panel.closeWs();
+  if (panel.ws && panel.ws.readyState !== WebSocket.CLOSED) {
+    if (panel.closeWs) panel.closeWs();
+  } else if (panel._reconnectTimer) {
+    clearTimeout(panel._reconnectTimer); panel._reconnectTimer = null;
+  }
   panel.term.clear();
   updatePanelStatus(panel, 'restarting\u2026', 'disconnected');
   connectWebSocket(panel, 0);
 }
 
 function duplicateActivePanel() {
-  if (activePanelIdx < 0 || activePanelIdx >= panels.length) return;
-  const p = panels[activePanelIdx];
-  createPanel(genId(), p.projectDir, p.model, null, p.flags.slice());
+  var panel = activePanelId ? panels.find(function(p) { return p.id === activePanelId; }) : null;
+  if (!panel) return;
+  createPanel(genId(), panel.projectDir, panel.model, null, panel.flags.slice());
 }
 
 function renamePanel(panelId, event) {
@@ -800,6 +1018,7 @@ function changeFontSize(delta) {
     p.term.options.fontSize = currentFontSize;
     if (p.fitAddon) p.fitAddon.fit();
   });
+  try{localStorage.setItem('mcFontSize', currentFontSize);}catch(e){}
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────
@@ -867,60 +1086,70 @@ function updateLayout() {
 
 function promptAddPanel(defaults) {
   if (!defaults) defaults = {};
-  // Fetch server CWD to pre-populate directory field
-  fetch('/api/cwd')
-    .then(function(r) { return r.json(); })
-    .catch(function() { return { cwd: '' }; })
-    .then(function(data) {
-      const defaultDir = defaults.projectDir || data.cwd || '';
-      const defaultModel = defaults.model || 'claude-sonnet-4-6';
-      const defaultFlags = (defaults.flags || []).join(' ');
+  // Fetch server CWD and model list in parallel
+  Promise.all([
+    fetch('/api/cwd').then(function(r) { return r.json(); }).catch(function() { return { cwd: '' }; }),
+    fetch('/api/models').then(function(r) { return r.json(); }).catch(function() { return { models: [] }; }),
+  ]).then(function(results) {
+    const data = results[0];
+    const modelsData = results[1];
+    const defaultDir = defaults.projectDir || data.cwd || '';
+    const defaultModel = defaults.model || 'claude-sonnet-4-6';
+    const defaultFlags = (defaults.flags || []).join(' ');
 
-      const overlay = document.createElement('div');
-      overlay.className = 'modal-overlay';
-      overlay.innerHTML =
-        '<div class="modal">' +
-          '<h2>New Claude Terminal</h2>' +
-          '<label>Tab Name</label>' +
-          '<input type="text" id="name-input" placeholder="e.g. Frontend, Backend, Tests" />' +
-          '<div class="hint">Optional \u2014 defaults to directory name</div>' +
-          '<label>Project Directory</label>' +
-          '<input type="text" id="dir-input" value="' + esc(defaultDir) + '" placeholder="e.g. C:\\Users\\you\\myproject" />' +
-          '<div class="hint">Working directory for this Claude instance</div>' +
-          '<label>Model</label>' +
-          '<select id="model-input">' +
-            '<option value="claude-sonnet-4-6"' + (defaultModel === 'claude-sonnet-4-6' ? ' selected' : '') + '>Sonnet 4.6 (default)</option>' +
-            '<option value="claude-opus-4-6"' + (defaultModel === 'claude-opus-4-6' ? ' selected' : '') + '>Opus 4.6</option>' +
-            '<option value="claude-haiku-4-5"' + (defaultModel === 'claude-haiku-4-5' ? ' selected' : '') + '>Haiku 4.5</option>' +
-            '<option value="sonnet"' + (defaultModel === 'sonnet' ? ' selected' : '') + '>Sonnet (shorthand)</option>' +
-            '<option value="opus"' + (defaultModel === 'opus' ? ' selected' : '') + '>Opus (shorthand)</option>' +
-            '<option value="haiku"' + (defaultModel === 'haiku' ? ' selected' : '') + '>Haiku (shorthand)</option>' +
-          '</select>' +
-          '<label>Extra Flags <span style="font-weight:normal;font-size:11px">(optional)</span></label>' +
-          '<input type="text" id="flags-input" value="' + esc(defaultFlags) + '" placeholder="e.g. --dangerously-skip-permissions --verbose" />' +
-          '<div class="hint">Space-separated flags passed directly to <code style="font-size:11px">claude</code></div>' +
-          '<div class="btn-row">' +
-            '<button onclick="closeModal()">Cancel</button>' +
-            '<button class="primary" onclick="submitAddPanel()">Create</button>' +
-          '</div>' +
-        '</div>';
-      document.body.appendChild(overlay);
+    const modelsList = modelsData.models && modelsData.models.length > 0 ? modelsData.models : [
+      {id: 'claude-sonnet-4-6', label: 'Sonnet 4.6 (default)'},
+      {id: 'claude-opus-4-6', label: 'Opus 4.6'},
+      {id: 'claude-haiku-4-5', label: 'Haiku 4.5'},
+      {id: 'sonnet', label: 'Sonnet (shorthand)'},
+      {id: 'opus', label: 'Opus (shorthand)'},
+      {id: 'haiku', label: 'Haiku (shorthand)'},
+    ];
+    const modelOptions = modelsList.map(function(m) {
+      return '<option value="' + esc(m.id) + '"' + (m.id === defaultModel ? ' selected' : '') + '>' + esc(m.label) + '</option>';
+    }).join('');
 
-      const dirInput = document.getElementById('dir-input');
-      const nameInput = document.getElementById('name-input');
-      // Focus the name field if dir is pre-filled, otherwise focus dir
-      setTimeout(function() { (defaultDir ? nameInput : dirInput).focus(); }, 50);
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML =
+      '<div class="modal">' +
+        '<h2>New Claude Terminal</h2>' +
+        '<label>Tab Name</label>' +
+        '<input type="text" id="name-input" placeholder="e.g. Frontend, Backend, Tests" />' +
+        '<div class="hint">Optional \u2014 defaults to directory name</div>' +
+        '<label>Project Directory</label>' +
+        '<input type="text" id="dir-input" value="' + esc(defaultDir) + '" placeholder="e.g. C:\\Users\\you\\myproject" />' +
+        '<div class="hint">Working directory for this Claude instance</div>' +
+        '<label>Model</label>' +
+        '<select id="model-input">' + modelOptions + '</select>' +
+        '<label>Extra Flags <span style="font-weight:normal;font-size:11px">(optional)</span></label>' +
+        '<input type="text" id="flags-input" value="' + esc(defaultFlags) + '" placeholder="e.g. --dangerously-skip-permissions --verbose" />' +
+        '<div class="hint">Space-separated flags passed directly to <code style="font-size:11px">claude</code></div>' +
+        '<div class="btn-row">' +
+          '<button onclick="closeModal()">Cancel</button>' +
+          '<button class="primary" onclick="submitAddPanel()">Create</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(overlay);
 
-      overlay.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape') closeModal();
-      });
-      dirInput.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') { e.preventDefault(); submitAddPanel(); }
-      });
-      overlay.addEventListener('click', function(e) {
-        if (e.target === overlay) closeModal();
-      });
+    const dirInput = document.getElementById('dir-input');
+    const nameInput = document.getElementById('name-input');
+    // Focus the name field if dir is pre-filled, otherwise focus dir
+    setTimeout(function() { (defaultDir ? nameInput : dirInput).focus(); }, 50);
+
+    overlay.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape') closeModal();
     });
+    nameInput.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') { e.preventDefault(); submitAddPanel(); }
+    });
+    dirInput.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') { e.preventDefault(); submitAddPanel(); }
+    });
+    overlay.addEventListener('click', function(e) {
+      if (e.target === overlay) closeModal();
+    });
+  });
 }
 
 function submitAddPanel() {
@@ -949,22 +1178,29 @@ document.addEventListener('keydown', function(e) {
       case 'D': e.preventDefault(); removeActivePanel(); break;
       case 'S': e.preventDefault(); stopActivePanel(); break;
       case 'R': e.preventDefault(); restartActivePanel(); break;
+      case 'T': e.preventDefault(); toggleCrossTab(); break;
       case 'ArrowRight':
         e.preventDefault();
-        if (panels.length > 1) setActivePanel(panels[(activePanelIdx + 1) % panels.length].id);
+        if (panels.length > 1) {
+          var ci = panels.findIndex(function(p) { return p.id === activePanelId; });
+          setActivePanel(panels[(ci + 1) % panels.length].id);
+        }
         break;
       case 'ArrowLeft':
         e.preventDefault();
-        if (panels.length > 1)
-          setActivePanel(panels[(activePanelIdx - 1 + panels.length) % panels.length].id);
+        if (panels.length > 1) {
+          var ci = panels.findIndex(function(p) { return p.id === activePanelId; });
+          setActivePanel(panels[(ci - 1 + panels.length) % panels.length].id);
+        }
         break;
     }
   }
   // Ctrl+F opens search in active panel (not Ctrl+Shift+F — that's for browser search)
   if (e.ctrlKey && !e.shiftKey && e.key === 'f') {
-    if (activePanelIdx >= 0 && activePanelIdx < panels.length) {
+    var ap = activePanelId ? panels.find(function(p) { return p.id === activePanelId; }) : null;
+    if (ap) {
       e.preventDefault();
-      toggleSearchBar(panels[activePanelIdx]);
+      toggleSearchBar(ap);
     }
   }
 });
@@ -985,12 +1221,13 @@ const STORAGE_KEY = 'multiClaudeLayout';
 const SAVED_LAYOUTS_KEY = 'multiClaudeSavedLayouts';
 
 function getCurrentLayoutData() {
+  var activeIdx = panels.findIndex(function(p) { return p.id === activePanelId; });
   return {
     layout: document.getElementById('layout-select').value,
     panels: panels.map(function(p) {
       return { projectDir: p.projectDir, model: p.model, name: p.name, flags: p.flags || [] };
     }),
-    activeIdx: activePanelIdx,
+    activeIdx: activeIdx,
   };
 }
 
@@ -1019,7 +1256,7 @@ function resetLayout() {
     p.term.dispose();
     p.element.remove();
   }
-  activePanelIdx = -1;
+  activePanelId = null;
   clearLayout();
   document.getElementById('panels').classList.remove('has-maximized');
   document.getElementById('layout-select').value = '2x2';
@@ -1103,7 +1340,7 @@ function loadNamedLayout() {
     p.term.dispose();
     p.element.remove();
   }
-  activePanelIdx = -1;
+  activePanelId = null;
   document.getElementById('panels').classList.remove('has-maximized');
 
   document.getElementById('layout-select').value = data.layout || '2x2';
@@ -1162,6 +1399,279 @@ if (saved && saved.panels && saved.panels.length > 0) {
 } else {
   updateLayout();
   promptAddPanel();
+}
+
+// ── Server crash watchdog ─────────────────────────────────────────────────────
+//
+// Polls /health every 5 s. Two consecutive failures → show crash banner.
+// When the server responds again → hide banner and immediately reconnect all
+// panels (bypasses exponential-backoff timers).
+
+(function() {
+  var POLL_INTERVAL = 5000;
+  var FAIL_THRESHOLD = 2;
+  var _misses = 0;
+  var _crashed = false;
+  var _crashTime = 0;
+  var _elapsedTimer = null;
+
+  function _fmtElapsed(ms) {
+    var s = Math.floor(ms / 1000);
+    if (s < 60) return s + 's ago';
+    return Math.floor(s / 60) + 'm ' + (s % 60) + 's ago';
+  }
+
+  function _showCrashBanner() {
+    _crashTime = Date.now();
+    var el = document.getElementById('crash-banner');
+    if (el) el.classList.add('visible');
+    _crashed = true;
+    if (_elapsedTimer) clearInterval(_elapsedTimer);
+    _elapsedTimer = setInterval(function() {
+      var span = document.getElementById('crash-elapsed');
+      if (span) span.textContent = _fmtElapsed(Date.now() - _crashTime);
+    }, 1000);
+  }
+
+  function _hideCrashBanner() {
+    var el = document.getElementById('crash-banner');
+    if (el) el.classList.remove('visible');
+    _crashed = false;
+    if (_elapsedTimer) { clearInterval(_elapsedTimer); _elapsedTimer = null; }
+    var span = document.getElementById('crash-elapsed');
+    if (span) span.textContent = 'waiting\u2026';
+  }
+
+  function _reconnectAll() {
+    panels.forEach(function(p) {
+      if (p.manualClose) return;
+      if (p.closeWs) p.closeWs();
+      p.manualClose = false;
+      connectWebSocket(p, 0);
+    });
+  }
+
+  function _poll() {
+    fetch('/health', { cache: 'no-store' })
+      .then(function(r) { return r.ok ? r.json() : Promise.reject(new Error('non-ok')); })
+      .then(function() {
+        if (_misses >= FAIL_THRESHOLD) {
+          _hideCrashBanner();
+          _reconnectAll();
+        }
+        _misses = 0;
+      })
+      .catch(function() {
+        _misses++;
+        if (_misses >= FAIL_THRESHOLD && !_crashed) _showCrashBanner();
+      });
+  }
+
+  setInterval(_poll, POLL_INTERVAL);
+})();
+
+// ── Diagnostic protocol ───────────────────────────────────────────────────────
+//
+// runDiagnostics() opens a modal that:
+//   1. Fetches /diagnostics from the server
+//   2. Cross-references server PTY sessions with client panel states
+//   3. Labels each panel: healthy / disconnected / stopped / pty-dead
+//   4. Shows the server event log (unexpected session deaths, spawn errors)
+//   5. Provides per-panel [Restart] buttons and a [Fix All Issues] button
+
+function runDiagnostics() {
+  var existing = document.getElementById('diag-overlay');
+  if (existing) { existing.remove(); return; }
+
+  var overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.id = 'diag-overlay';
+  overlay.innerHTML =
+    '<div class="modal" style="max-width:510px;width:92%;">' +
+      '<h2>Diagnostics</h2>' +
+      '<div id="diag-content" style="color:var(--text-dim);padding:20px 0;text-align:center;">' +
+        'Running diagnostics\u2026' +
+      '</div>' +
+      '<div class="btn-row">' +
+        '<button onclick="document.getElementById(\'diag-overlay\').remove()">Close</button>' +
+        '<button id="diag-refresh-btn" onclick="_diagRefresh()" style="margin-right:auto;">Refresh</button>' +
+        '<button class="primary" id="diag-fix-all-btn" style="display:none" onclick="_diagFixAll()">Fix All Issues</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(overlay);
+  overlay.addEventListener('click', function(e) { if (e.target === overlay) overlay.remove(); });
+  overlay.addEventListener('keydown', function(e) { if (e.key === 'Escape') overlay.remove(); });
+
+  _diagRefresh();
+}
+
+function _diagRefresh() {
+  var content = document.getElementById('diag-content');
+  if (!content) return;
+  content.innerHTML = '<div style="color:var(--text-dim);padding:16px 0;text-align:center;">Fetching\u2026</div>';
+  var fixBtn = document.getElementById('diag-fix-all-btn');
+  if (fixBtn) fixBtn.style.display = 'none';
+
+  fetch('/diagnostics', { cache: 'no-store' })
+    .then(function(r) { return r.ok ? r.json() : Promise.reject(new Error('offline')); })
+    .then(_diagRender)
+    .catch(_diagRenderOffline);
+}
+
+function _diagFmtUptime(s) {
+  if (s < 60) return Math.round(s) + 's';
+  if (s < 3600) return Math.floor(s / 60) + 'm ' + Math.round(s % 60) + 's';
+  return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
+}
+
+function _diagRender(data) {
+  var content = document.getElementById('diag-content');
+  if (!content) return;
+
+  var serverSessionMap = {};
+  (data.sessions || []).forEach(function(s) { serverSessionMap[s.panel_id] = s; });
+
+  var deadPanels = panels.filter(function(p) {
+    return !p.manualClose && (!p.ws || p.ws.readyState !== WebSocket.OPEN);
+  });
+
+  var html = '';
+
+  // ── Server ──
+  html += '<div class="diag-section-hdr">Server</div>';
+  html += '<div class="diag-row">' +
+    '<span class="diag-dot ok"></span>' +
+    '<span class="diag-label">Online &mdash; uptime ' + esc(_diagFmtUptime(data.server.uptime)) + '</span>' +
+    '<span class="diag-meta">PID ' + data.server.pid + ' &nbsp; ' +
+      data.server.active_ptys + ' active PTY' + (data.server.active_ptys === 1 ? '' : 's') +
+    '</span>' +
+  '</div>';
+
+  // ── Panels ──
+  var panelSummary = deadPanels.length
+    ? deadPanels.length + ' need' + (deadPanels.length === 1 ? 's' : '') + ' attention'
+    : 'all healthy';
+  html += '<div class="diag-section-hdr">Panels (' + panels.length + ' total &mdash; ' + panelSummary + ')</div>';
+
+  if (panels.length === 0) {
+    html += '<div class="diag-row"><span class="diag-meta">No panels open.</span></div>';
+  }
+
+  panels.forEach(function(p) {
+    var wsOpen = p.ws && p.ws.readyState === WebSocket.OPEN;
+    var hasPty = !!serverSessionMap[p.id];
+    var dotCls, statusText, showFix;
+
+    if (p.manualClose) {
+      dotCls = 'warn'; statusText = 'stopped'; showFix = false;
+    } else if (wsOpen && hasPty) {
+      dotCls = 'ok';  statusText = 'connected'; showFix = false;
+    } else if (wsOpen && !hasPty) {
+      dotCls = 'warn'; statusText = 'ws open, pty dead'; showFix = true;
+    } else {
+      dotCls = 'err';  statusText = 'disconnected'; showFix = true;
+    }
+
+    var ptyInfo = hasPty ? (' &nbsp; <span style="color:var(--text-dim);font-size:10px;">PTY ' +
+      esc(_diagFmtUptime(serverSessionMap[p.id].age)) + ' old</span>') : '';
+
+    html += '<div class="diag-row">' +
+      '<span class="diag-dot ' + dotCls + '"></span>' +
+      '<span class="diag-label" title="' + esc(p.projectDir) + '">' + esc(p.name) + ptyInfo + '</span>' +
+      '<span class="diag-meta">' + statusText + '</span>';
+    if (showFix) {
+      html += '<button class="diag-fix-btn" onclick="_diagRestartPanel(\'' + p.id + '\')">Restart</button>';
+    }
+    html += '</div>';
+  });
+
+  // ── Event log ──
+  var events = data.events || [];
+  html += '<div class="diag-section-hdr">Event Log (' + events.length + ' recorded)</div>';
+  if (events.length === 0) {
+    html += '<div class="diag-row"><span class="diag-meta">No events recorded since server start.</span></div>';
+  } else {
+    html += '<div class="diag-event-log">';
+    events.slice().reverse().forEach(function(ev) {
+      var d = new Date(ev.t * 1000);
+      var ts = d.toLocaleTimeString();
+      html += '<div><span style="color:#888">' + esc(ts) + '</span>' +
+        ' &nbsp;<b style="color:var(--accent)">' + esc(ev.kind) + '</b>' +
+        ' &nbsp;' + esc(ev.detail) + '</div>';
+    });
+    html += '</div>';
+  }
+
+  // ── Diagnosis summary ──
+  if (deadPanels.length > 0) {
+    var noun = deadPanels.length === 1 ? 'panel is' : 'panels are';
+    html += '<div class="diag-summary">' +
+      '<b>Diagnosis:</b> ' + deadPanels.length + ' ' + noun + ' disconnected. ' +
+      'Click <b>Fix All Issues</b> to restart them, or use the per-panel ' +
+      '<b>Restart</b> buttons above.' +
+    '</div>';
+    var fixBtn = document.getElementById('diag-fix-all-btn');
+    if (fixBtn) fixBtn.style.display = '';
+  }
+
+  content.innerHTML = html;
+}
+
+function _diagRenderOffline() {
+  var content = document.getElementById('diag-content');
+  if (!content) return;
+
+  var html = '';
+  html += '<div class="diag-section-hdr">Server</div>';
+  html += '<div class="diag-row">' +
+    '<span class="diag-dot err"></span>' +
+    '<span class="diag-label">Offline &mdash; not responding</span>' +
+  '</div>';
+
+  html += '<div class="diag-section-hdr">Panels (' + panels.length + ' total)</div>';
+  panels.forEach(function(p) {
+    var wsOpen = p.ws && p.ws.readyState === WebSocket.OPEN;
+    html += '<div class="diag-row">' +
+      '<span class="diag-dot ' + (wsOpen ? 'warn' : 'err') + '"></span>' +
+      '<span class="diag-label">' + esc(p.name) + '</span>' +
+      '<span class="diag-meta">' + (wsOpen ? 'ws open' : 'disconnected') + '</span>' +
+    '</div>';
+  });
+
+  html += '<div class="diag-summary">' +
+    '<b>Diagnosis:</b> The server process is not responding. ' +
+    'Restart <code>multi_claude.py</code>, then the page will auto-reconnect ' +
+    '(or click <b>Reload page</b> in the banner above).' +
+  '</div>';
+
+  content.innerHTML = html;
+}
+
+function _diagRestartPanel(panelId) {
+  var panel = panels.find(function(p) { return p.id === panelId; });
+  if (!panel) return;
+  panel.manualClose = false;
+  if (panel.closeWs) panel.closeWs();
+  panel.term.clear();
+  updatePanelStatus(panel, 'restarting\u2026', 'disconnected');
+  connectWebSocket(panel, 0);
+  setTimeout(_diagRefresh, 1800);
+}
+
+function _diagFixAll() {
+  var fixed = 0;
+  panels.forEach(function(p) {
+    if (!p.manualClose && (!p.ws || p.ws.readyState !== WebSocket.OPEN)) {
+      p.manualClose = false;
+      if (p.closeWs) p.closeWs();
+      p.term.clear();
+      updatePanelStatus(p, 'restarting\u2026', 'disconnected');
+      connectWebSocket(p, 0);
+      fixed++;
+    }
+  });
+  var overlay = document.getElementById('diag-overlay');
+  if (overlay) overlay.remove();
 }
 </script>
 </body>
