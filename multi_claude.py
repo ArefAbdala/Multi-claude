@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import collections
-import datetime
 import json
 import logging
 import os
@@ -45,100 +44,6 @@ _state_lock = threading.Lock()
 MAX_PANELS = 16
 # ANSI escape sequence stripper — used to store clean text in panel buffers
 _ANSI_RE = re.compile(r'\x1b(?:\[[0-9;]*[A-Za-z]|\][^\x07]*[\x07\x1b\\]|[^@-_][@-_])')
-
-# ── Usage stats ───────────────────────────────────────────────────────────────
-_usage_cache: dict | None = None
-_usage_cache_time: float = 0.0
-_USAGE_CACHE_TTL = 15  # seconds — re-scan files at most once per 15 s
-
-
-def _get_usage_stats() -> dict:
-    """Scan ~/.claude/projects JSONL files and return session/weekly token totals."""
-    global _usage_cache, _usage_cache_time
-    now = time.time()
-    if _usage_cache is not None and (now - _usage_cache_time) < _USAGE_CACHE_TTL:
-        return _usage_cache
-
-    # Use local midnight so "today" matches the user's actual day
-    local_now = datetime.datetime.now()
-    today_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
-    today_ts = today_start.timestamp()
-    week_ts = (today_start - datetime.timedelta(days=7)).timestamp()
-
-    session = {"input_tokens": 0, "output_tokens": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0}
-    weekly = {"input_tokens": 0, "output_tokens": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0}
-
-    projects_dir = Path.home() / ".claude" / "projects"
-    if projects_dir.exists():
-        for jsonl_path in projects_dir.rglob("*.jsonl"):
-            try:
-                if jsonl_path.stat().st_mtime < week_ts:
-                    continue
-            except Exception:
-                continue
-            try:
-                with jsonl_path.open("r", encoding="utf-8", errors="replace") as fh:
-                    for raw_line in fh:
-                        raw_line = raw_line.strip()
-                        if not raw_line:
-                            continue
-                        try:
-                            entry = json.loads(raw_line)
-                        except json.JSONDecodeError:
-                            continue
-                        if entry.get("type") != "assistant":
-                            continue
-                        msg = entry.get("message", {})
-                        if not isinstance(msg, dict):
-                            continue
-                        usage = msg.get("usage")
-                        if not usage:
-                            continue
-
-                        # Parse UTC timestamp from entry
-                        ts_str = entry.get("timestamp", "")
-                        try:
-                            entry_ts = datetime.datetime.fromisoformat(
-                                ts_str.replace("Z", "+00:00")
-                            ).timestamp()
-                        except (ValueError, AttributeError):
-                            entry_ts = jsonl_path.stat().st_mtime
-
-                        if entry_ts < week_ts:
-                            continue
-
-                        inp = usage.get("input_tokens", 0)
-                        out = usage.get("output_tokens", 0)
-                        cache_write = usage.get("cache_creation_input_tokens", 0)
-                        cache_read = usage.get("cache_read_input_tokens", 0)
-
-                        weekly["input_tokens"] += inp
-                        weekly["output_tokens"] += out
-                        weekly["cache_creation_tokens"] += cache_write
-                        weekly["cache_read_tokens"] += cache_read
-
-                        if entry_ts >= today_ts:
-                            session["input_tokens"] += inp
-                            session["output_tokens"] += out
-                            session["cache_creation_tokens"] += cache_write
-                            session["cache_read_tokens"] += cache_read
-            except Exception:
-                pass
-
-    # Compute effective tokens: cache reads cost ~10% of normal input tokens
-    for bucket in (session, weekly):
-        bucket["effective_tokens"] = (
-            bucket["input_tokens"]
-            + bucket["output_tokens"]
-            + bucket["cache_creation_tokens"]
-            + int(bucket["cache_read_tokens"] * 0.1)
-        )
-
-    result = {"session": session, "weekly": weekly}
-    _usage_cache = result
-    _usage_cache_time = now
-    return result
-
 
 def _log_event(kind: str, detail: str) -> None:
     _event_log.append({"t": time.time(), "kind": kind, "detail": detail})
@@ -176,13 +81,6 @@ async def get_models():
 async def health_check():
     """Lightweight liveness probe for the client-side crash watchdog."""
     return {"ok": True, "uptime": round(time.time() - _server_start, 1)}
-
-
-@app.get("/api/usage")
-async def get_usage():
-    """Return token usage stats aggregated from ~/.claude project conversations."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _get_usage_stats)
 
 
 @app.get("/diagnostics")
@@ -747,25 +645,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
   .diag-fix-btn:hover { background: var(--accent); color: white; }
 
-  #usage-bar {
-    display: flex;
-    align-items: center;
-    padding: 3px 14px;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-    font-size: 11px;
-    color: var(--text-dim);
-    flex-shrink: 0;
-    gap: 8px;
-  }
-  .usage-lbl { font-weight: 600; color: var(--text-dim); white-space: nowrap; }
-  .usage-track { flex: 1; height: 6px; background: rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden; min-width: 60px; max-width: 200px; }
-  .usage-fill { height: 100%; background: #7eb6ff; border-radius: 3px; transition: width 0.4s ease, background 0.4s ease; width: 0%; }
-  .usage-count { font-size: 11px; color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .usage-pct { font-size: 11px; font-weight: 600; color: var(--text); min-width: 32px; }
-  .usage-vsep { border-left: 1px solid var(--border); height: 10px; align-self: center; }
-  .usage-reset { font-size: 10px; color: var(--text-dim); white-space: nowrap; opacity: 0.75; }
-
   .diag-event-log {
     font-family: monospace; font-size: 11px; color: var(--text-dim);
     max-height: 110px; overflow-y: auto;
@@ -820,20 +699,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <button onclick="resetLayout()" title="Remove all panels and reset to the default empty state">Reset All</button>
     <button onclick="restartApp()" title="Restart the Python server process (all sessions will restart)">Restart App</button>
   </div>
-</div>
-
-<div id="usage-bar" title="Claude API token usage estimated from ~/.claude/projects JSONL logs (cache reads weighted at 10%)">
-  <span class="usage-lbl" title="Effective tokens used since midnight UTC today">Today</span>
-  <span class="usage-count" id="u-today-count">—</span>
-  <div class="usage-track" title="Today's usage as a fraction of the daily limit"><div class="usage-fill" id="u-today-fill"></div></div>
-  <span class="usage-pct" id="u-today-pct">—</span>
-  <span class="usage-reset" id="u-today-reset"></span>
-  <span class="usage-vsep"></span>
-  <span class="usage-lbl" title="Effective tokens used in the past 7 rolling days">Week</span>
-  <span class="usage-count" id="u-week-count">—</span>
-  <div class="usage-track" title="Weekly usage as a fraction of the weekly limit"><div class="usage-fill" id="u-week-fill"></div></div>
-  <span class="usage-pct" id="u-week-pct">—</span>
-  <span class="usage-reset" id="u-week-reset"></span>
 </div>
 
 <div id="panels"></div>
@@ -1661,88 +1526,6 @@ function restartApp() {
   }).catch(function() { alert('Failed to contact server.'); });
 }
 
-// ── Usage Bar ─────────────────────────────────────────────────────────────────
-
-var USAGE_MAX_TODAY = 20000000;  // daily effective token budget (cache reads weighted at 10%)
-var USAGE_MAX_WEEK  = 100000000; // weekly effective token budget
-
-function _fmtTok(n) {
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
-  return String(n || 0);
-}
-
-function _barColor(pct) {
-  if (pct >= 80) return '#ff5b5b';
-  if (pct >= 50) return '#f5a623';
-  return '#7eb6ff';
-}
-
-var _MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-
-function _fmtDailyReset() {
-  var now = new Date();
-  var midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  var ms = midnight - now;
-  var h = Math.floor(ms / 3600000);
-  var m = Math.floor((ms % 3600000) / 60000);
-  return h > 0 ? 'resets in ' + h + 'h ' + m + 'm' : 'resets in ' + m + 'm';
-}
-
-function _fmtWeekRange() {
-  var now = new Date();
-  var start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
-  var end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return _MONTHS[start.getMonth()] + ' ' + start.getDate() + ' – ' + _MONTHS[end.getMonth()] + ' ' + end.getDate();
-}
-
-function fetchUsage() {
-  fetch('/api/usage', { cache: 'no-store' })
-    .then(function(r) { return r.ok ? r.json() : null; })
-    .then(function(data) {
-      if (!data) return;
-      var s = data.session, w = data.weekly;
-      var sEff = s.effective_tokens || 0;
-      var wEff = w.effective_tokens || 0;
-      var sPct = Math.min(100, (sEff / USAGE_MAX_TODAY) * 100);
-      var wPct = Math.min(100, (wEff / USAGE_MAX_WEEK)  * 100);
-
-      var todayFill  = document.getElementById('u-today-fill');
-      var weekFill   = document.getElementById('u-week-fill');
-      var todayPct   = document.getElementById('u-today-pct');
-      var weekPct    = document.getElementById('u-week-pct');
-      var todayCount = document.getElementById('u-today-count');
-      var weekCount  = document.getElementById('u-week-count');
-      var todayReset = document.getElementById('u-today-reset');
-      var weekReset  = document.getElementById('u-week-reset');
-
-      var todayTip = _fmtTok(sEff) + ' effective of ' + _fmtTok(USAGE_MAX_TODAY) + ' limit\n'
-        + 'Input: ' + _fmtTok(s.input_tokens) + '  Output: ' + _fmtTok(s.output_tokens) + '\n'
-        + 'Cache write: ' + _fmtTok(s.cache_creation_tokens) + '  Cache read: ' + _fmtTok(s.cache_read_tokens);
-      var weekTip = _fmtTok(wEff) + ' effective of ' + _fmtTok(USAGE_MAX_WEEK) + ' limit\n'
-        + _fmtWeekRange() + '\n'
-        + 'Input: ' + _fmtTok(w.input_tokens) + '  Output: ' + _fmtTok(w.output_tokens) + '\n'
-        + 'Cache write: ' + _fmtTok(w.cache_creation_tokens) + '  Cache read: ' + _fmtTok(w.cache_read_tokens);
-
-      if (todayFill) {
-        todayFill.style.width = sPct.toFixed(1) + '%';
-        todayFill.style.background = _barColor(sPct);
-      }
-      if (todayCount) { todayCount.textContent = _fmtTok(sEff); todayCount.title = todayTip; }
-      if (todayPct) { todayPct.textContent = sPct.toFixed(0) + '%'; todayPct.title = todayTip; }
-      if (todayReset) todayReset.textContent = _fmtDailyReset();
-
-      if (weekFill) {
-        weekFill.style.width = wPct.toFixed(1) + '%';
-        weekFill.style.background = _barColor(wPct);
-      }
-      if (weekCount) { weekCount.textContent = _fmtTok(wEff); weekCount.title = weekTip; }
-      if (weekPct) { weekPct.textContent = wPct.toFixed(0) + '%'; weekPct.title = weekTip; }
-      if (weekReset) weekReset.textContent = _fmtWeekRange();
-    })
-    .catch(function() {});
-}
-
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
 refreshLayoutDropdown();
@@ -1760,17 +1543,6 @@ if (saved && saved.panels && saved.panels.length > 0) {
   updateLayout();
   promptAddPanel();
 }
-
-fetchUsage();
-setInterval(fetchUsage, 15000);
-
-// Keep reset timer accurate without waiting for the next API fetch
-setInterval(function() {
-  var todayReset = document.getElementById('u-today-reset');
-  if (todayReset && todayReset.textContent && todayReset.textContent.indexOf('resets') === 0) {
-    todayReset.textContent = _fmtDailyReset();
-  }
-}, 30000);
 
 // ── Server crash watchdog ─────────────────────────────────────────────────────
 //
