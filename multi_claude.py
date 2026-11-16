@@ -1663,8 +1663,8 @@ function restartApp() {
 
 // ── Usage Bar ─────────────────────────────────────────────────────────────────
 
-var USAGE_MAX_TODAY = 5000000;   // daily effective token budget (cache reads weighted at 10%)
-var USAGE_MAX_WEEK  = 25000000;  // weekly effective token budget
+var USAGE_MAX_TODAY = 7500000;   // daily effective token budget (cache reads weighted at 10%)
+var USAGE_MAX_WEEK  = 45000000;  // weekly effective token budget
 
 function _fmtTok(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
@@ -1729,7 +1729,12 @@ function fetchUsage() {
       }
       if (weekCount) { weekCount.textContent = _fmtTok(wEff); weekCount.title = weekTip; }
       if (weekPct) { weekPct.textContent = wPct.toFixed(0) + '%'; weekPct.title = weekTip; }
-      if (weekReset) weekReset.textContent = 'rolling 7d';
+      if (weekReset) {
+        var now = new Date();
+        var weekStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 7));
+        var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        weekReset.textContent = 'since ' + months[weekStart.getUTCMonth()] + ' ' + weekStart.getUTCDate();
+      }
     })
     .catch(function() {});
 }
