@@ -59,18 +59,15 @@ def _get_usage_stats() -> dict:
     if _usage_cache is not None and (now - _usage_cache_time) < _USAGE_CACHE_TTL:
         return _usage_cache
 
-    # Session = 5-hour rolling window; Week = Monday-to-Monday
+    # Session = 5-hour rolling window; Week = rolling 7 days
     local_now = datetime.datetime.now()
     session_ts = (local_now - datetime.timedelta(hours=5)).timestamp()
-    # Week starts on Monday 00:00 local time
-    days_since_monday = local_now.weekday()  # 0=Mon
-    week_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0) - datetime.timedelta(days=days_since_monday)
-    week_ts = week_start.timestamp()
-    next_monday_ts = (week_start + datetime.timedelta(days=7)).timestamp()
+    week_ts = (local_now - datetime.timedelta(days=7)).timestamp()
 
     session = {"input_tokens": 0, "output_tokens": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0}
     weekly = {"input_tokens": 0, "output_tokens": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0}
     earliest_session_ts = None
+    earliest_weekly_ts = None
 
     projects_dir = Path.home() / ".claude" / "projects"
     if projects_dir.exists():
@@ -120,6 +117,8 @@ def _get_usage_stats() -> dict:
                         weekly["output_tokens"] += out
                         weekly["cache_creation_tokens"] += cache_write
                         weekly["cache_read_tokens"] += cache_read
+                        if earliest_weekly_ts is None or entry_ts < earliest_weekly_ts:
+                            earliest_weekly_ts = entry_ts
 
                         if entry_ts >= session_ts:
                             session["input_tokens"] += inp
@@ -140,13 +139,15 @@ def _get_usage_stats() -> dict:
             + int(bucket["cache_read_tokens"] * 0.1)
         )
 
-    # Session resets when earliest entry exits the 5h window
-    session_resets_at = (earliest_session_ts + 5 * 3600) if earliest_session_ts else (local_now.timestamp() + 5 * 3600)
+    # Resets = when the earliest entry exits its rolling window
+    now_ts = local_now.timestamp()
+    session_resets_at = (earliest_session_ts + 5 * 3600) if earliest_session_ts else (now_ts + 5 * 3600)
+    week_resets_at = (earliest_weekly_ts + 7 * 86400) if earliest_weekly_ts else (now_ts + 7 * 86400)
     result = {
         "session": session,
         "weekly": weekly,
         "session_resets_at": session_resets_at,
-        "week_resets_at": next_monday_ts,
+        "week_resets_at": week_resets_at,
     }
     _usage_cache = result
     _usage_cache_time = now
@@ -842,7 +843,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <span class="usage-pct" id="u-today-pct">—</span>
   <span class="usage-reset" id="u-today-reset"></span>
   <span class="usage-vsep"></span>
-  <span class="usage-lbl" title="Effective tokens used this week (Monday to Monday)">This week</span>
+  <span class="usage-lbl" title="Effective tokens used in the rolling 7-day window">This week</span>
   <span class="usage-count" id="u-week-count">—</span>
   <div class="usage-track" title="Weekly usage as a fraction of the weekly limit"><div class="usage-fill" id="u-week-fill"></div></div>
   <span class="usage-pct" id="u-week-pct">—</span>
@@ -1676,8 +1677,8 @@ function restartApp() {
 
 // ── Usage Bar ─────────────────────────────────────────────────────────────────
 
-var USAGE_MAX_SESSION = 20000000;  // session effective token budget (cache reads weighted at 10%)
-var USAGE_MAX_WEEK  = 100000000; // weekly effective token budget
+var USAGE_MAX_SESSION = 36000000;  // 5-hour session effective token budget (cache reads weighted at 10%)
+var USAGE_MAX_WEEK  = 56000000;  // weekly effective token budget
 var _sessionResetsAt = 0;
 var _weekResetsAt = 0;
 
