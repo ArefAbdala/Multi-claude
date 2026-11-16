@@ -59,15 +59,14 @@ def _get_usage_stats() -> dict:
     if _usage_cache is not None and (now - _usage_cache_time) < _USAGE_CACHE_TTL:
         return _usage_cache
 
-    # Session = 5-hour rolling window; Week = rolling 7 days
+    # Use local midnight so "today" matches the user's actual day
     local_now = datetime.datetime.now()
-    session_ts = (local_now - datetime.timedelta(hours=5)).timestamp()
-    week_ts = (local_now - datetime.timedelta(days=7)).timestamp()
+    today_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_ts = today_start.timestamp()
+    week_ts = (today_start - datetime.timedelta(days=7)).timestamp()
 
     session = {"input_tokens": 0, "output_tokens": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0}
     weekly = {"input_tokens": 0, "output_tokens": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0}
-    earliest_session_ts = None
-    earliest_weekly_ts = None
 
     projects_dir = Path.home() / ".claude" / "projects"
     if projects_dir.exists():
@@ -117,16 +116,12 @@ def _get_usage_stats() -> dict:
                         weekly["output_tokens"] += out
                         weekly["cache_creation_tokens"] += cache_write
                         weekly["cache_read_tokens"] += cache_read
-                        if earliest_weekly_ts is None or entry_ts < earliest_weekly_ts:
-                            earliest_weekly_ts = entry_ts
 
-                        if entry_ts >= session_ts:
+                        if entry_ts >= today_ts:
                             session["input_tokens"] += inp
                             session["output_tokens"] += out
                             session["cache_creation_tokens"] += cache_write
                             session["cache_read_tokens"] += cache_read
-                            if earliest_session_ts is None or entry_ts < earliest_session_ts:
-                                earliest_session_ts = entry_ts
             except Exception:
                 pass
 
@@ -139,16 +134,7 @@ def _get_usage_stats() -> dict:
             + int(bucket["cache_read_tokens"] * 0.1)
         )
 
-    # Resets = when the earliest entry exits its rolling window
-    now_ts = local_now.timestamp()
-    session_resets_at = (earliest_session_ts + 5 * 3600) if earliest_session_ts else (now_ts + 5 * 3600)
-    week_resets_at = (earliest_weekly_ts + 7 * 86400) if earliest_weekly_ts else (now_ts + 7 * 86400)
-    result = {
-        "session": session,
-        "weekly": weekly,
-        "session_resets_at": session_resets_at,
-        "week_resets_at": week_resets_at,
-    }
+    result = {"session": session, "weekly": weekly}
     _usage_cache = result
     _usage_cache_time = now
     return result
@@ -837,13 +823,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <div id="usage-bar" title="Claude API token usage estimated from ~/.claude/projects JSONL logs (cache reads weighted at 10%)">
-  <span class="usage-lbl" title="Effective tokens used in the current 5-hour rolling session">Current session</span>
+  <span class="usage-lbl" title="Effective tokens used since midnight UTC today">Today</span>
   <span class="usage-count" id="u-today-count">—</span>
-  <div class="usage-track" title="Session usage as a fraction of the session limit"><div class="usage-fill" id="u-today-fill"></div></div>
+  <div class="usage-track" title="Today's usage as a fraction of the daily limit"><div class="usage-fill" id="u-today-fill"></div></div>
   <span class="usage-pct" id="u-today-pct">—</span>
   <span class="usage-reset" id="u-today-reset"></span>
   <span class="usage-vsep"></span>
-  <span class="usage-lbl" title="Effective tokens used in the rolling 7-day window">This week</span>
+  <span class="usage-lbl" title="Effective tokens used in the past 7 rolling days">Week</span>
   <span class="usage-count" id="u-week-count">—</span>
   <div class="usage-track" title="Weekly usage as a fraction of the weekly limit"><div class="usage-fill" id="u-week-fill"></div></div>
   <span class="usage-pct" id="u-week-pct">—</span>
@@ -1677,10 +1663,8 @@ function restartApp() {
 
 // ── Usage Bar ─────────────────────────────────────────────────────────────────
 
-var USAGE_MAX_SESSION = 36000000;  // 5-hour session effective token budget (cache reads weighted at 10%)
-var USAGE_MAX_WEEK  = 56000000;  // weekly effective token budget
-var _sessionResetsAt = 0;
-var _weekResetsAt = 0;
+var USAGE_MAX_TODAY = 20000000;  // daily effective token budget (cache reads weighted at 10%)
+var USAGE_MAX_WEEK  = 100000000; // weekly effective token budget
 
 function _fmtTok(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
@@ -1694,15 +1678,22 @@ function _barColor(pct) {
   return '#7eb6ff';
 }
 
-function _fmtCountdown(epochSec) {
-  var ms = epochSec * 1000 - Date.now();
-  if (ms <= 0) return 'resets soon';
-  var d = Math.floor(ms / 86400000);
-  var h = Math.floor((ms % 86400000) / 3600000);
+var _MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+function _fmtDailyReset() {
+  var now = new Date();
+  var midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  var ms = midnight - now;
+  var h = Math.floor(ms / 3600000);
   var m = Math.floor((ms % 3600000) / 60000);
-  if (d > 0) return 'resets in ' + d + 'd ' + h + 'h';
-  if (h > 0) return 'resets in ' + h + 'h ' + m + 'm';
-  return 'resets in ' + m + 'm';
+  return h > 0 ? 'resets in ' + h + 'h ' + m + 'm' : 'resets in ' + m + 'm';
+}
+
+function _fmtWeekRange() {
+  var now = new Date();
+  var start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+  var end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return _MONTHS[start.getMonth()] + ' ' + start.getDate() + ' – ' + _MONTHS[end.getMonth()] + ' ' + end.getDate();
 }
 
 function fetchUsage() {
@@ -1711,11 +1702,9 @@ function fetchUsage() {
     .then(function(data) {
       if (!data) return;
       var s = data.session, w = data.weekly;
-      _sessionResetsAt = data.session_resets_at || 0;
-      _weekResetsAt = data.week_resets_at || 0;
       var sEff = s.effective_tokens || 0;
       var wEff = w.effective_tokens || 0;
-      var sPct = Math.min(100, (sEff / USAGE_MAX_SESSION) * 100);
+      var sPct = Math.min(100, (sEff / USAGE_MAX_TODAY) * 100);
       var wPct = Math.min(100, (wEff / USAGE_MAX_WEEK)  * 100);
 
       var todayFill  = document.getElementById('u-today-fill');
@@ -1727,10 +1716,11 @@ function fetchUsage() {
       var todayReset = document.getElementById('u-today-reset');
       var weekReset  = document.getElementById('u-week-reset');
 
-      var todayTip = _fmtTok(sEff) + ' effective of ' + _fmtTok(USAGE_MAX_SESSION) + ' limit\n'
+      var todayTip = _fmtTok(sEff) + ' effective of ' + _fmtTok(USAGE_MAX_TODAY) + ' limit\n'
         + 'Input: ' + _fmtTok(s.input_tokens) + '  Output: ' + _fmtTok(s.output_tokens) + '\n'
         + 'Cache write: ' + _fmtTok(s.cache_creation_tokens) + '  Cache read: ' + _fmtTok(s.cache_read_tokens);
       var weekTip = _fmtTok(wEff) + ' effective of ' + _fmtTok(USAGE_MAX_WEEK) + ' limit\n'
+        + _fmtWeekRange() + '\n'
         + 'Input: ' + _fmtTok(w.input_tokens) + '  Output: ' + _fmtTok(w.output_tokens) + '\n'
         + 'Cache write: ' + _fmtTok(w.cache_creation_tokens) + '  Cache read: ' + _fmtTok(w.cache_read_tokens);
 
@@ -1740,7 +1730,7 @@ function fetchUsage() {
       }
       if (todayCount) { todayCount.textContent = _fmtTok(sEff); todayCount.title = todayTip; }
       if (todayPct) { todayPct.textContent = sPct.toFixed(0) + '%'; todayPct.title = todayTip; }
-      if (todayReset) todayReset.textContent = _fmtCountdown(_sessionResetsAt);
+      if (todayReset) todayReset.textContent = _fmtDailyReset();
 
       if (weekFill) {
         weekFill.style.width = wPct.toFixed(1) + '%';
@@ -1748,7 +1738,7 @@ function fetchUsage() {
       }
       if (weekCount) { weekCount.textContent = _fmtTok(wEff); weekCount.title = weekTip; }
       if (weekPct) { weekPct.textContent = wPct.toFixed(0) + '%'; weekPct.title = weekTip; }
-      if (weekReset) weekReset.textContent = _fmtCountdown(_weekResetsAt);
+      if (weekReset) weekReset.textContent = _fmtWeekRange();
     })
     .catch(function() {});
 }
@@ -1774,12 +1764,12 @@ if (saved && saved.panels && saved.panels.length > 0) {
 fetchUsage();
 setInterval(fetchUsage, 15000);
 
-// Keep reset countdowns accurate without waiting for the next API fetch
+// Keep reset timer accurate without waiting for the next API fetch
 setInterval(function() {
   var todayReset = document.getElementById('u-today-reset');
-  var weekReset  = document.getElementById('u-week-reset');
-  if (todayReset && _sessionResetsAt) todayReset.textContent = _fmtCountdown(_sessionResetsAt);
-  if (weekReset && _weekResetsAt) weekReset.textContent = _fmtCountdown(_weekResetsAt);
+  if (todayReset && todayReset.textContent && todayReset.textContent.indexOf('resets') === 0) {
+    todayReset.textContent = _fmtDailyReset();
+  }
 }, 30000);
 
 // ── Server crash watchdog ─────────────────────────────────────────────────────
