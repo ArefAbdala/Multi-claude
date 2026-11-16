@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import datetime
 import json
 import logging
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -34,11 +36,108 @@ _server_start = time.time()
 
 # Tracks currently-alive PTY sessions: panel_id → {start, dir}
 _active_ptys: dict = {}
+# Rolling output buffers for cross-session context: panel_id → deque of text lines
+_panel_buffers: dict[str, collections.deque] = {}
 # Circular log of notable events (session deaths, spawn errors)
 _event_log: collections.deque = collections.deque(maxlen=100)
 # Thread safety for shared state
 _state_lock = threading.Lock()
 MAX_PANELS = 16
+# ANSI escape sequence stripper — used to store clean text in panel buffers
+_ANSI_RE = re.compile(r'\x1b(?:\[[0-9;]*[A-Za-z]|\][^\x07]*[\x07\x1b\\]|[^@-_][@-_])')
+
+# ── Usage stats ───────────────────────────────────────────────────────────────
+_usage_cache: dict | None = None
+_usage_cache_time: float = 0.0
+_USAGE_CACHE_TTL = 15  # seconds — re-scan files at most once per 15 s
+
+
+def _get_usage_stats() -> dict:
+    """Scan ~/.claude/projects JSONL files and return session/weekly token totals."""
+    global _usage_cache, _usage_cache_time
+    now = time.time()
+    if _usage_cache is not None and (now - _usage_cache_time) < _USAGE_CACHE_TTL:
+        return _usage_cache
+
+    today_start = datetime.datetime.now(datetime.timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    today_ts = today_start.timestamp()
+    week_ts = (today_start - datetime.timedelta(days=7)).timestamp()
+
+    session = {"input_tokens": 0, "output_tokens": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0}
+    weekly = {"input_tokens": 0, "output_tokens": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0}
+
+    projects_dir = Path.home() / ".claude" / "projects"
+    if projects_dir.exists():
+        for jsonl_path in projects_dir.rglob("*.jsonl"):
+            try:
+                if jsonl_path.stat().st_mtime < week_ts:
+                    continue
+            except Exception:
+                continue
+            try:
+                with jsonl_path.open("r", encoding="utf-8", errors="replace") as fh:
+                    for raw_line in fh:
+                        raw_line = raw_line.strip()
+                        if not raw_line:
+                            continue
+                        try:
+                            entry = json.loads(raw_line)
+                        except json.JSONDecodeError:
+                            continue
+                        if entry.get("type") != "assistant":
+                            continue
+                        msg = entry.get("message", {})
+                        if not isinstance(msg, dict):
+                            continue
+                        usage = msg.get("usage")
+                        if not usage:
+                            continue
+
+                        # Parse UTC timestamp from entry
+                        ts_str = entry.get("timestamp", "")
+                        try:
+                            entry_ts = datetime.datetime.fromisoformat(
+                                ts_str.replace("Z", "+00:00")
+                            ).timestamp()
+                        except (ValueError, AttributeError):
+                            entry_ts = jsonl_path.stat().st_mtime
+
+                        if entry_ts < week_ts:
+                            continue
+
+                        inp = usage.get("input_tokens", 0)
+                        out = usage.get("output_tokens", 0)
+                        cache_write = usage.get("cache_creation_input_tokens", 0)
+                        cache_read = usage.get("cache_read_input_tokens", 0)
+
+                        weekly["input_tokens"] += inp
+                        weekly["output_tokens"] += out
+                        weekly["cache_creation_tokens"] += cache_write
+                        weekly["cache_read_tokens"] += cache_read
+
+                        if entry_ts >= today_ts:
+                            session["input_tokens"] += inp
+                            session["output_tokens"] += out
+                            session["cache_creation_tokens"] += cache_write
+                            session["cache_read_tokens"] += cache_read
+            except Exception:
+                pass
+
+    # Compute effective tokens: cache reads cost ~10% of normal input tokens
+    for bucket in (session, weekly):
+        bucket["effective_tokens"] = (
+            bucket["input_tokens"]
+            + bucket["output_tokens"]
+            + bucket["cache_creation_tokens"]
+            + int(bucket["cache_read_tokens"] * 0.1)
+        )
+
+    result = {"session": session, "weekly": weekly}
+    _usage_cache = result
+    _usage_cache_time = now
+    return result
 
 
 def _log_event(kind: str, detail: str) -> None:
@@ -79,6 +178,13 @@ async def health_check():
     return {"ok": True, "uptime": round(time.time() - _server_start, 1)}
 
 
+@app.get("/api/usage")
+async def get_usage():
+    """Return token usage stats aggregated from ~/.claude project conversations."""
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, _get_usage_stats)
+
+
 @app.get("/diagnostics")
 async def diagnostics():
     """Full diagnostic snapshot: server state, active PTY sessions, event log."""
@@ -101,6 +207,46 @@ async def diagnostics():
     }
 
 
+@app.get("/api/context")
+async def get_context():
+    """Return recent terminal output from all active panels for cross-session awareness."""
+    with _state_lock:
+        snap = dict(_active_ptys)
+    panels_out = []
+    for pid, info in snap.items():
+        pty_proc = info.get("pty")
+        if not pty_proc or not pty_proc.isalive():
+            continue
+        buf = list(_panel_buffers.get(pid, collections.deque()))
+        recent = [l for l in buf if l.strip()][-20:]
+        panels_out.append({
+            "panel_id": pid,
+            "name": info.get("name", "Unknown"),
+            "dir": info.get("dir", ""),
+            "age_seconds": round(time.time() - info.get("start", time.time()), 1),
+            "recent_output": "\n".join(recent),
+        })
+    return {"panels": panels_out}
+
+
+@app.post("/api/panels/{panel_id}/inject")
+async def inject_text(panel_id: str, request: Request):
+    """Write text directly into a panel's PTY stdin (types it as user input)."""
+    body = await request.json()
+    text = body.get("text", "")
+    if not text:
+        raise HTTPException(status_code=400, detail="text required")
+    with _state_lock:
+        info = _active_ptys.get(panel_id)
+    if not info:
+        raise HTTPException(status_code=404, detail="Panel not found")
+    pty_proc = info.get("pty")
+    if not pty_proc or not pty_proc.isalive():
+        raise HTTPException(status_code=410, detail="PTY not alive")
+    pty_proc.write(text)
+    return {"ok": True}
+
+
 @app.post("/restart")
 async def restart_server():
     """Restart the entire application process."""
@@ -110,7 +256,7 @@ async def restart_server():
         if "--no-browser" not in argv:
             argv.append("--no-browser")
         with _state_lock:
-            ptys = list(_pty_handles.values())
+            ptys = [info.get("pty") for info in _active_ptys.values() if info.get("pty")]
         for pty in ptys:
             try:
                 pty.terminate()
@@ -198,7 +344,14 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
         return
 
     with _state_lock:
-        _active_ptys[panel_id] = {"start": time.time(), "dir": resolved_dir}
+        panel_name = init.get("name", "") or ("Claude \u2014 " + Path(resolved_dir).name)
+        _panel_buffers[panel_id] = collections.deque(maxlen=500)
+        _active_ptys[panel_id] = {
+            "start": time.time(),
+            "dir": resolved_dir,
+            "pty": pty,
+            "name": panel_name,
+        }
 
     loop = asyncio.get_running_loop()
     closed = threading.Event()
@@ -217,6 +370,14 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
                             ),
                             loop,
                         )
+                        # Capture clean text into rolling buffer for /api/context
+                        raw = data if isinstance(data, str) else data.decode("utf-8", errors="replace")
+                        clean = _ANSI_RE.sub('', raw)
+                        buf = _panel_buffers.get(panel_id)
+                        if buf is not None:
+                            for line in clean.splitlines():
+                                if line.strip():
+                                    buf.append(line)
                 except EOFError:
                     break
                 except Exception as exc:
@@ -256,6 +417,11 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
                             except Exception:
                                 pass
                             continue
+                        if ctrl.get("type") == "set_name" and ctrl.get("name"):
+                            with _state_lock:
+                                if panel_id in _active_ptys:
+                                    _active_ptys[panel_id]["name"] = ctrl["name"]
+                            continue
                 except (json.JSONDecodeError, KeyError):
                     pass
                 pty.write(text)
@@ -271,6 +437,7 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
         closed.set()
         with _state_lock:
             _active_ptys.pop(panel_id, None)
+            _panel_buffers.pop(panel_id, None)
         try:
             pty.terminate()
         except Exception:
@@ -499,6 +666,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
   .modal button.primary { background: var(--accent); border-color: var(--accent); }
   .modal button:hover { opacity: 0.85; }
+  .ctx-pick-list { display: flex; flex-direction: column; gap: 6px; }
+  .ctx-pick-row { display: flex; align-items: baseline; gap: 8px; padding: 7px 10px; border-radius: var(--radius); background: var(--surface2); cursor: pointer; }
+  .ctx-pick-row:hover { border-color: var(--accent); outline: 1px solid var(--accent); }
+  .ctx-pick-name { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }
+  .ctx-pick-hint { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   #shortcuts {
     padding: 3px 12px;
@@ -574,6 +746,26 @@ HTML_PAGE = r"""<!DOCTYPE html>
     border-radius: var(--radius); cursor: pointer; font-size: 11px; flex-shrink: 0;
   }
   .diag-fix-btn:hover { background: var(--accent); color: white; }
+
+  #usage-bar {
+    display: flex;
+    align-items: center;
+    padding: 3px 14px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--text-dim);
+    flex-shrink: 0;
+    gap: 8px;
+  }
+  .usage-lbl { font-weight: 600; color: var(--text-dim); white-space: nowrap; }
+  .usage-track { flex: 1; height: 6px; background: rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden; min-width: 60px; max-width: 200px; }
+  .usage-fill { height: 100%; background: #7eb6ff; border-radius: 3px; transition: width 0.4s ease, background 0.4s ease; width: 0%; }
+  .usage-count { font-size: 11px; color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .usage-pct { font-size: 11px; font-weight: 600; color: var(--text); min-width: 32px; }
+  .usage-vsep { border-left: 1px solid var(--border); height: 10px; align-self: center; }
+  .usage-reset { font-size: 10px; color: var(--text-dim); white-space: nowrap; opacity: 0.75; }
+
   .diag-event-log {
     font-family: monospace; font-size: 11px; color: var(--text-dim);
     max-height: 110px; overflow-y: auto;
@@ -591,16 +783,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <div id="crash-banner">
   <span class="crash-msg">&#x26A0; Server offline &mdash; <span id="crash-elapsed">waiting&hellip;</span></span>
   <span class="crash-actions">
-    <button onclick="runDiagnostics()">Diagnose &amp; Fix</button>
-    <button onclick="location.reload()">Reload page</button>
+    <button onclick="runDiagnostics()" title="Open diagnostics panel to check server health and fix issues">Diagnose &amp; Fix</button>
+    <button onclick="location.reload()" title="Reload the page and reconnect to the server">Reload page</button>
   </span>
 </div>
 
 <div id="header">
   <h1>Multi-Claude Terminal</h1>
   <div class="actions">
-    <label>Layout:</label>
-    <select id="layout-select" onchange="updateLayout()">
+    <label title="Choose how many panels are arranged in the grid">Layout:</label>
+    <select id="layout-select" onchange="updateLayout()" title="Choose how many panels are arranged in the grid">
       <option value="1x1">1 panel</option>
       <option value="2x1">2 cols</option>
       <option value="1x2">2 rows</option>
@@ -608,32 +800,46 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <option value="3x2">3x2 grid</option>
       <option value="3x3">3x3 grid</option>
     </select>
-    <button onclick="promptAddPanel()">+ Add</button>
-    <button onclick="duplicateActivePanel()" title="Duplicate active panel (same dir/model)">Dup</button>
-    <button onclick="removeActivePanel()">&#x2212; Remove</button>
-    <button onclick="stopActivePanel()">Stop</button>
-    <button onclick="restartActivePanel()">Restart</button>
+    <button onclick="promptAddPanel()" title="Add a new Claude terminal panel (Ctrl+Shift+A)">+ Add</button>
+    <button onclick="duplicateActivePanel()" title="Duplicate active panel (same dir/model) (Ctrl+Shift+P)">Dup</button>
+    <button onclick="removeActivePanel()" title="Remove the currently focused panel (Ctrl+Shift+D)">&#x2212; Remove</button>
+    <button onclick="stopActivePanel()" title="Kill the Claude process in the active panel (Ctrl+Shift+S)">Stop</button>
+    <button onclick="restartActivePanel()" title="Stop and restart Claude in the active panel (Ctrl+Shift+R)">Restart</button>
     <span class="sep"></span>
     <button id="broadcast-btn" onclick="toggleBroadcast()" title="Send keystrokes to ALL panels simultaneously">Broadcast</button>
     <button id="crosstab-btn" onclick="toggleCrossTab()" title="Relay keystrokes to panels in ALL browser tabs (Ctrl+Shift+T)">Cross-tab</button>
 <button onclick="changeFontSize(-1)" title="Decrease font size (all panels)">A&#x2212;</button>
     <button onclick="changeFontSize(1)" title="Increase font size (all panels)">A+</button>
     <span class="sep"></span>
-    <button onclick="promptSaveLayout()">Save Layout</button>
-    <select id="saved-layouts" onchange="loadNamedLayout()" style="max-width:140px">
+    <button onclick="promptSaveLayout()" title="Save the current panel arrangement as a named layout">Save Layout</button>
+    <select id="saved-layouts" onchange="loadNamedLayout()" style="max-width:140px" title="Load a previously saved panel layout">
       <option value="">Load Layout...</option>
     </select>
-    <button onclick="deleteNamedLayout()">Del</button>
+    <button onclick="deleteNamedLayout()" title="Delete the currently selected saved layout">Del</button>
     <span class="sep"></span>
-    <button onclick="resetLayout()">Reset All</button>
-    <button onclick="restartApp()">Restart App</button>
+    <button onclick="resetLayout()" title="Remove all panels and reset to the default empty state">Reset All</button>
+    <button onclick="restartApp()" title="Restart the Python server process (all sessions will restart)">Restart App</button>
   </div>
+</div>
+
+<div id="usage-bar" title="Claude API token usage estimated from ~/.claude/projects JSONL logs (cache reads weighted at 10%)">
+  <span class="usage-lbl" title="Effective tokens used since midnight UTC today">Today</span>
+  <span class="usage-count" id="u-today-count">—</span>
+  <div class="usage-track" title="Today's usage as a fraction of the daily limit"><div class="usage-fill" id="u-today-fill"></div></div>
+  <span class="usage-pct" id="u-today-pct">—</span>
+  <span class="usage-reset" id="u-today-reset"></span>
+  <span class="usage-vsep"></span>
+  <span class="usage-lbl" title="Effective tokens used in the past 7 rolling days">Week</span>
+  <span class="usage-count" id="u-week-count">—</span>
+  <div class="usage-track" title="Weekly usage as a fraction of the weekly limit"><div class="usage-fill" id="u-week-fill"></div></div>
+  <span class="usage-pct" id="u-week-pct">—</span>
+  <span class="usage-reset" id="u-week-reset"></span>
 </div>
 
 <div id="panels"></div>
 
-<div id="shortcuts">
-  <kbd>Ctrl+Shift+A</kbd> add &nbsp;
+<div id="shortcuts" title="Keyboard shortcuts — click any panel first to give it focus">
+  <kbd title="Open the Add Panel dialog">Ctrl+Shift+A</kbd> add &nbsp;
   <kbd>Ctrl+Shift+P</kbd> dup &nbsp;
   <kbd>Ctrl+Shift+D</kbd> remove &nbsp;
   <kbd>Ctrl+Shift+S</kbd> stop &nbsp;
@@ -756,6 +962,7 @@ function connectWebSocket(panel, retryCount) {
       type: 'init',
       project_dir: panel.projectDir,
       model: panel.model,
+      name: panel.name,
       flags: panel.flags || [],
       cols: panel.term.cols,
       rows: panel.term.rows,
@@ -819,9 +1026,10 @@ function createPanel(panelId, projectDir, model, name, flags) {
   const displayName = name || ('Claude \u2014 ' + dirLeaf);
 
   el.innerHTML =
-    '<div class="panel-header" draggable="true" title="' + esc(projectDir) + '">' +
-      '<span class="title" ondblclick="renamePanel(\'' + panelId + '\', event)">' + esc(displayName) + '</span>' +
-      '<span class="status disconnected">connecting</span>' +
+    '<div class="panel-header" draggable="true" title="Project: ' + esc(projectDir) + ' — drag to reorder, click to focus">' +
+      '<span class="title" ondblclick="renamePanel(\'' + panelId + '\', event)" title="Double-click to rename this panel">' + esc(displayName) + '</span>' +
+      '<span class="status disconnected" title="WebSocket connection status to the terminal process">connecting</span>' +
+      '<button class="hdr-btn" onclick="syncContext(\'' + panelId + '\'); event.stopPropagation();" title="Sync context from other sessions">\u21C4</button>' +
       '<button class="hdr-btn" onclick="toggleMaximize(\'' + panelId + '\'); event.stopPropagation();" title="Maximize / restore">&#x26F6;</button>' +
     '</div>' +
     '<div class="panel-body" id="term-' + panelId + '"></div>';
@@ -988,6 +1196,9 @@ function renamePanel(panelId, event) {
     panel.name = newName.trim();
     panel.element.querySelector('.title').textContent = panel.name;
     saveLayout();
+    if (panel.ws && panel.ws.readyState === WebSocket.OPEN) {
+      panel.ws.send(JSON.stringify({ type: 'set_name', name: panel.name }));
+    }
   }
 }
 
@@ -999,6 +1210,73 @@ function toggleMaximize(panelId) {
   setTimeout(function() {
     panels.forEach(function(p) { if (p.fitAddon) p.fitAddon.fit(); });
   }, 50);
+}
+
+function syncContext(panelId) {
+  fetch('/api/context')
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      var activePanelIds = new Set(
+        panels
+          .filter(function(p) { return p.ws && p.ws.readyState === WebSocket.OPEN; })
+          .map(function(p) { return p.id; })
+      );
+      var others = data.panels.filter(function(p) {
+        return p.panel_id !== panelId && p.recent_output && activePanelIds.has(p.panel_id);
+      });
+      if (!others.length) {
+        fetch('/api/panels/' + panelId + '/inject', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: '(No context available from other sessions yet.)\r' }),
+        });
+        return;
+      }
+
+      // Show picker modal
+      var overlay = document.createElement('div');
+      overlay.className = 'modal-overlay';
+      var rows = others.map(function(p, i) {
+        var snippet = p.recent_output.split('\n').filter(Boolean).slice(-2).join(' | ').substring(0, 120);
+        return '<label class="ctx-pick-row">' +
+          '<input type="checkbox" class="ctx-pick-cb" value="' + i + '" checked> ' +
+          '<span class="ctx-pick-name">' + esc(p.name) + '</span>' +
+          '<span class="ctx-pick-hint">' + esc(snippet) + '</span>' +
+          '</label>';
+      }).join('');
+      overlay.innerHTML =
+        '<div class="modal">' +
+          '<h2>Sync Context From\u2026</h2>' +
+          '<div class="ctx-pick-list">' + rows + '</div>' +
+          '<div class="btn-row" style="margin-top:16px">' +
+            '<button onclick="closeModal()">Cancel</button>' +
+            '<button class="primary" id="ctx-pick-ok">Inject</button>' +
+          '</div>' +
+        '</div>';
+      document.body.appendChild(overlay);
+      overlay.addEventListener('click', function(e) { if (e.target === overlay) closeModal(); });
+      overlay.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeModal(); });
+
+      document.getElementById('ctx-pick-ok').addEventListener('click', function() {
+        var selected = [];
+        overlay.querySelectorAll('.ctx-pick-cb:checked').forEach(function(cb) {
+          selected.push(others[parseInt(cb.value)]);
+        });
+        closeModal();
+        if (!selected.length) return;
+        var parts = selected.map(function(p) {
+          var snippet = p.recent_output.split('\n').filter(Boolean).slice(-3).join(' | ').substring(0, 200);
+          return '\u2022 "' + p.name + '" [' + p.dir + ']: ' + snippet;
+        });
+        var msg = '(Context from other sessions \u2014 ' + parts.join(' | ') + ')\r';
+        fetch('/api/panels/' + panelId + '/inject', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: msg }),
+        });
+      });
+    })
+    .catch(function(err) { console.warn('syncContext failed:', err); });
 }
 
 // ── Broadcast ─────────────────────────────────────────────────────────────────
@@ -1031,7 +1309,7 @@ function toggleSearchBar(panel) {
   const bar = document.createElement('div');
   bar.className = 'search-bar';
   bar.innerHTML =
-    '<input type="text" id="si-' + panel.id + '" placeholder="Search\u2026" />' +
+    '<input type="text" id="si-' + panel.id + '" placeholder="Search\u2026" title="Type to search terminal output" />' +
     '<button onclick="doSearch(\'' + panel.id + '\', false)" title="Previous (\u21e7Enter)">\u25b2</button>' +
     '<button onclick="doSearch(\'' + panel.id + '\', true)" title="Next (Enter)">\u25bc</button>' +
     '<button onclick="closeSearch(\'' + panel.id + '\')" title="Close (Esc)">\u00d7</button>';
@@ -1114,20 +1392,20 @@ function promptAddPanel(defaults) {
     overlay.innerHTML =
       '<div class="modal">' +
         '<h2>New Claude Terminal</h2>' +
-        '<label>Tab Name</label>' +
-        '<input type="text" id="name-input" placeholder="e.g. Frontend, Backend, Tests" />' +
+        '<label title="A short name shown in the panel header">Tab Name</label>' +
+        '<input type="text" id="name-input" placeholder="e.g. Frontend, Backend, Tests" title="Optional label for this panel — defaults to the project directory name" />' +
         '<div class="hint">Optional \u2014 defaults to directory name</div>' +
-        '<label>Project Directory</label>' +
-        '<input type="text" id="dir-input" value="' + esc(defaultDir) + '" placeholder="e.g. C:\\Users\\you\\myproject" />' +
+        '<label title="The folder Claude will use as its working directory">Project Directory</label>' +
+        '<input type="text" id="dir-input" value="' + esc(defaultDir) + '" placeholder="e.g. C:\\Users\\you\\myproject" title="Absolute path to the project folder for this Claude session" />' +
         '<div class="hint">Working directory for this Claude instance</div>' +
-        '<label>Model</label>' +
-        '<select id="model-input">' + modelOptions + '</select>' +
-        '<label>Extra Flags <span style="font-weight:normal;font-size:11px">(optional)</span></label>' +
-        '<input type="text" id="flags-input" value="' + esc(defaultFlags) + '" placeholder="e.g. --dangerously-skip-permissions --verbose" />' +
+        '<label title="Which Claude model this session will use">Model</label>' +
+        '<select id="model-input" title="Choose the Claude model for this session">' + modelOptions + '</select>' +
+        '<label title="Additional CLI flags passed to the claude command">Extra Flags <span style="font-weight:normal;font-size:11px">(optional)</span></label>' +
+        '<input type="text" id="flags-input" value="' + esc(defaultFlags) + '" placeholder="e.g. --dangerously-skip-permissions --verbose" title="Space-separated flags passed directly to the claude CLI" />' +
         '<div class="hint">Space-separated flags passed directly to <code style="font-size:11px">claude</code></div>' +
         '<div class="btn-row">' +
-          '<button onclick="closeModal()">Cancel</button>' +
-          '<button class="primary" onclick="submitAddPanel()">Create</button>' +
+          '<button onclick="closeModal()" title="Dismiss without creating a panel">Cancel</button>' +
+          '<button class="primary" onclick="submitAddPanel()" title="Create and start the new Claude terminal panel">Create</button>' +
         '</div>' +
       '</div>';
     document.body.appendChild(overlay);
@@ -1297,12 +1575,12 @@ function promptSaveLayout() {
   overlay.innerHTML =
     '<div class="modal">' +
       '<h2>Save Layout</h2>' +
-      '<label>Layout Name</label>' +
-      '<input type="text" id="layout-name-input" placeholder="My workspace" />' +
+      '<label title="A name used to identify and restore this layout later">Layout Name</label>' +
+      '<input type="text" id="layout-name-input" placeholder="My workspace" title="Enter a name for this saved layout" />' +
       '<div class="hint">Give this panel configuration a name to restore it later</div>' +
       '<div class="btn-row">' +
-        '<button onclick="closeModal()">Cancel</button>' +
-        '<button class="primary" onclick="submitSaveLayout()">Save</button>' +
+        '<button onclick="closeModal()" title="Dismiss without saving">Cancel</button>' +
+        '<button class="primary" onclick="submitSaveLayout()" title="Save the current panel arrangement under this name">Save</button>' +
       '</div>' +
     '</div>';
   document.body.appendChild(overlay);
@@ -1383,6 +1661,79 @@ function restartApp() {
   }).catch(function() { alert('Failed to contact server.'); });
 }
 
+// ── Usage Bar ─────────────────────────────────────────────────────────────────
+
+var USAGE_MAX_TODAY = 5000000;   // daily effective token budget (cache reads weighted at 10%)
+var USAGE_MAX_WEEK  = 25000000;  // weekly effective token budget
+
+function _fmtTok(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+  return String(n || 0);
+}
+
+function _barColor(pct) {
+  if (pct >= 80) return '#ff5b5b';
+  if (pct >= 50) return '#f5a623';
+  return '#7eb6ff';
+}
+
+function _fmtReset() {
+  var now = new Date();
+  var midnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  var ms = midnight - now;
+  var h = Math.floor(ms / 3600000);
+  var m = Math.floor((ms % 3600000) / 60000);
+  return h > 0 ? 'resets in ' + h + 'h ' + m + 'm' : 'resets in ' + m + 'm';
+}
+
+function fetchUsage() {
+  fetch('/api/usage', { cache: 'no-store' })
+    .then(function(r) { return r.ok ? r.json() : null; })
+    .then(function(data) {
+      if (!data) return;
+      var s = data.session, w = data.weekly;
+      var sEff = s.effective_tokens || 0;
+      var wEff = w.effective_tokens || 0;
+      var sPct = Math.min(100, (sEff / USAGE_MAX_TODAY) * 100);
+      var wPct = Math.min(100, (wEff / USAGE_MAX_WEEK)  * 100);
+
+      var todayFill  = document.getElementById('u-today-fill');
+      var weekFill   = document.getElementById('u-week-fill');
+      var todayPct   = document.getElementById('u-today-pct');
+      var weekPct    = document.getElementById('u-week-pct');
+      var todayCount = document.getElementById('u-today-count');
+      var weekCount  = document.getElementById('u-week-count');
+      var todayReset = document.getElementById('u-today-reset');
+      var weekReset  = document.getElementById('u-week-reset');
+
+      var resetStr = _fmtReset();
+      var todayTip = _fmtTok(sEff) + ' effective of ' + _fmtTok(USAGE_MAX_TODAY) + ' limit\n'
+        + 'Input: ' + _fmtTok(s.input_tokens) + '  Output: ' + _fmtTok(s.output_tokens) + '\n'
+        + 'Cache write: ' + _fmtTok(s.cache_creation_tokens) + '  Cache read: ' + _fmtTok(s.cache_read_tokens);
+      var weekTip = _fmtTok(wEff) + ' effective of ' + _fmtTok(USAGE_MAX_WEEK) + ' limit (rolling 7d)\n'
+        + 'Input: ' + _fmtTok(w.input_tokens) + '  Output: ' + _fmtTok(w.output_tokens) + '\n'
+        + 'Cache write: ' + _fmtTok(w.cache_creation_tokens) + '  Cache read: ' + _fmtTok(w.cache_read_tokens);
+
+      if (todayFill) {
+        todayFill.style.width = sPct.toFixed(1) + '%';
+        todayFill.style.background = _barColor(sPct);
+      }
+      if (todayCount) { todayCount.textContent = _fmtTok(sEff); todayCount.title = todayTip; }
+      if (todayPct) { todayPct.textContent = sPct.toFixed(0) + '%'; todayPct.title = todayTip; }
+      if (todayReset) todayReset.textContent = resetStr;
+
+      if (weekFill) {
+        weekFill.style.width = wPct.toFixed(1) + '%';
+        weekFill.style.background = _barColor(wPct);
+      }
+      if (weekCount) { weekCount.textContent = _fmtTok(wEff); weekCount.title = weekTip; }
+      if (weekPct) { weekPct.textContent = wPct.toFixed(0) + '%'; weekPct.title = weekTip; }
+      if (weekReset) weekReset.textContent = 'rolling 7d';
+    })
+    .catch(function() {});
+}
+
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
 refreshLayoutDropdown();
@@ -1400,6 +1751,18 @@ if (saved && saved.panels && saved.panels.length > 0) {
   updateLayout();
   promptAddPanel();
 }
+
+fetchUsage();
+setInterval(fetchUsage, 15000);
+
+// Keep reset timer accurate without waiting for the next API fetch
+setInterval(function() {
+  var resetStr = _fmtReset();
+  var todayReset = document.getElementById('u-today-reset');
+  if (todayReset && todayReset.textContent && todayReset.textContent.indexOf('resets') === 0) {
+    todayReset.textContent = resetStr;
+  }
+}, 30000);
 
 // ── Server crash watchdog ─────────────────────────────────────────────────────
 //
@@ -1493,9 +1856,9 @@ function runDiagnostics() {
         'Running diagnostics\u2026' +
       '</div>' +
       '<div class="btn-row">' +
-        '<button onclick="document.getElementById(\'diag-overlay\').remove()">Close</button>' +
-        '<button id="diag-refresh-btn" onclick="_diagRefresh()" style="margin-right:auto;">Refresh</button>' +
-        '<button class="primary" id="diag-fix-all-btn" style="display:none" onclick="_diagFixAll()">Fix All Issues</button>' +
+        '<button onclick="document.getElementById(\'diag-overlay\').remove()" title="Close the diagnostics panel">Close</button>' +
+        '<button id="diag-refresh-btn" onclick="_diagRefresh()" style="margin-right:auto;" title="Re-fetch diagnostics from the server">Refresh</button>' +
+        '<button class="primary" id="diag-fix-all-btn" style="display:none" onclick="_diagFixAll()" title="Restart all panels with dead or disconnected PTY processes">Fix All Issues</button>' +
       '</div>' +
     '</div>';
   document.body.appendChild(overlay);
@@ -1576,11 +1939,11 @@ function _diagRender(data) {
       esc(_diagFmtUptime(serverSessionMap[p.id].age)) + ' old</span>') : '';
 
     html += '<div class="diag-row">' +
-      '<span class="diag-dot ' + dotCls + '"></span>' +
-      '<span class="diag-label" title="' + esc(p.projectDir) + '">' + esc(p.name) + ptyInfo + '</span>' +
-      '<span class="diag-meta">' + statusText + '</span>';
+      '<span class="diag-dot ' + dotCls + '" title="Status: ' + statusText + '"></span>' +
+      '<span class="diag-label" title="Project directory: ' + esc(p.projectDir) + '">' + esc(p.name) + ptyInfo + '</span>' +
+      '<span class="diag-meta" title="Current connection state">' + statusText + '</span>';
     if (showFix) {
-      html += '<button class="diag-fix-btn" onclick="_diagRestartPanel(\'' + p.id + '\')">Restart</button>';
+      html += '<button class="diag-fix-btn" onclick="_diagRestartPanel(\'' + p.id + '\')" title="Restart the Claude process for this panel">Restart</button>';
     }
     html += '</div>';
   });
