@@ -59,9 +59,9 @@ def _get_usage_stats() -> dict:
     if _usage_cache is not None and (now - _usage_cache_time) < _USAGE_CACHE_TTL:
         return _usage_cache
 
-    today_start = datetime.datetime.now(datetime.timezone.utc).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
+    # Use local midnight so "today" matches the user's actual day
+    local_now = datetime.datetime.now()
+    today_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
     today_ts = today_start.timestamp()
     week_ts = (today_start - datetime.timedelta(days=7)).timestamp()
 
@@ -1663,8 +1663,8 @@ function restartApp() {
 
 // ── Usage Bar ─────────────────────────────────────────────────────────────────
 
-var USAGE_MAX_TODAY = 7500000;   // daily effective token budget (cache reads weighted at 10%)
-var USAGE_MAX_WEEK  = 45000000;  // weekly effective token budget
+var USAGE_MAX_TODAY = 20000000;  // daily effective token budget (cache reads weighted at 10%)
+var USAGE_MAX_WEEK  = 100000000; // weekly effective token budget
 
 function _fmtTok(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
@@ -1682,7 +1682,7 @@ var _MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov'
 
 function _fmtDailyReset() {
   var now = new Date();
-  var midnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  var midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   var ms = midnight - now;
   var h = Math.floor(ms / 3600000);
   var m = Math.floor((ms % 3600000) / 60000);
@@ -1691,9 +1691,9 @@ function _fmtDailyReset() {
 
 function _fmtWeekRange() {
   var now = new Date();
-  var start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 7));
-  var end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  return _MONTHS[start.getUTCMonth()] + ' ' + start.getUTCDate() + ' – ' + _MONTHS[end.getUTCMonth()] + ' ' + end.getUTCDate();
+  var start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+  var end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return _MONTHS[start.getMonth()] + ' ' + start.getDate() + ' – ' + _MONTHS[end.getMonth()] + ' ' + end.getDate();
 }
 
 function fetchUsage() {
