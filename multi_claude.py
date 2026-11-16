@@ -1678,13 +1678,22 @@ function _barColor(pct) {
   return '#7eb6ff';
 }
 
-function _fmtReset() {
+var _MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+function _fmtDailyReset() {
   var now = new Date();
   var midnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
   var ms = midnight - now;
   var h = Math.floor(ms / 3600000);
   var m = Math.floor((ms % 3600000) / 60000);
   return h > 0 ? 'resets in ' + h + 'h ' + m + 'm' : 'resets in ' + m + 'm';
+}
+
+function _fmtWeekRange() {
+  var now = new Date();
+  var start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 7));
+  var end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  return _MONTHS[start.getUTCMonth()] + ' ' + start.getUTCDate() + ' – ' + _MONTHS[end.getUTCMonth()] + ' ' + end.getUTCDate();
 }
 
 function fetchUsage() {
@@ -1707,11 +1716,11 @@ function fetchUsage() {
       var todayReset = document.getElementById('u-today-reset');
       var weekReset  = document.getElementById('u-week-reset');
 
-      var resetStr = _fmtReset();
       var todayTip = _fmtTok(sEff) + ' effective of ' + _fmtTok(USAGE_MAX_TODAY) + ' limit\n'
         + 'Input: ' + _fmtTok(s.input_tokens) + '  Output: ' + _fmtTok(s.output_tokens) + '\n'
         + 'Cache write: ' + _fmtTok(s.cache_creation_tokens) + '  Cache read: ' + _fmtTok(s.cache_read_tokens);
-      var weekTip = _fmtTok(wEff) + ' effective of ' + _fmtTok(USAGE_MAX_WEEK) + ' limit (rolling 7d)\n'
+      var weekTip = _fmtTok(wEff) + ' effective of ' + _fmtTok(USAGE_MAX_WEEK) + ' limit\n'
+        + _fmtWeekRange() + '\n'
         + 'Input: ' + _fmtTok(w.input_tokens) + '  Output: ' + _fmtTok(w.output_tokens) + '\n'
         + 'Cache write: ' + _fmtTok(w.cache_creation_tokens) + '  Cache read: ' + _fmtTok(w.cache_read_tokens);
 
@@ -1721,7 +1730,7 @@ function fetchUsage() {
       }
       if (todayCount) { todayCount.textContent = _fmtTok(sEff); todayCount.title = todayTip; }
       if (todayPct) { todayPct.textContent = sPct.toFixed(0) + '%'; todayPct.title = todayTip; }
-      if (todayReset) todayReset.textContent = resetStr;
+      if (todayReset) todayReset.textContent = _fmtDailyReset();
 
       if (weekFill) {
         weekFill.style.width = wPct.toFixed(1) + '%';
@@ -1729,12 +1738,7 @@ function fetchUsage() {
       }
       if (weekCount) { weekCount.textContent = _fmtTok(wEff); weekCount.title = weekTip; }
       if (weekPct) { weekPct.textContent = wPct.toFixed(0) + '%'; weekPct.title = weekTip; }
-      if (weekReset) {
-        var now = new Date();
-        var weekStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 7));
-        var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-        weekReset.textContent = 'since ' + months[weekStart.getUTCMonth()] + ' ' + weekStart.getUTCDate();
-      }
+      if (weekReset) weekReset.textContent = _fmtWeekRange();
     })
     .catch(function() {});
 }
@@ -1762,10 +1766,9 @@ setInterval(fetchUsage, 15000);
 
 // Keep reset timer accurate without waiting for the next API fetch
 setInterval(function() {
-  var resetStr = _fmtReset();
   var todayReset = document.getElementById('u-today-reset');
   if (todayReset && todayReset.textContent && todayReset.textContent.indexOf('resets') === 0) {
-    todayReset.textContent = resetStr;
+    todayReset.textContent = _fmtDailyReset();
   }
 }, 30000);
 
