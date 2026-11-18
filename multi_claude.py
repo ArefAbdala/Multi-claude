@@ -64,6 +64,23 @@ async def get_cwd():
     return {"cwd": str(Path.cwd())}
 
 
+@app.get("/api/browse")
+async def browse_directory(path: str = ""):
+    """List subdirectories at the given path for the folder browser UI."""
+    p = Path(path).resolve() if path else Path.cwd()
+    if not p.exists() or not p.is_dir():
+        return {"error": "Not a directory", "path": str(p), "dirs": [], "parent": None}
+    try:
+        dirs = sorted(
+            [{"name": d.name, "path": str(d)} for d in p.iterdir() if d.is_dir()],
+            key=lambda x: x["name"].lower()
+        )
+    except PermissionError:
+        dirs = []
+    parent = str(p.parent) if p.parent != p else None
+    return {"path": str(p), "parent": parent, "dirs": dirs}
+
+
 @app.get("/api/models")
 async def get_models():
     """Return the list of available Claude models for the add-panel dropdown."""
@@ -564,6 +581,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
   .modal button.primary { background: var(--accent); border-color: var(--accent); }
   .modal button:hover { opacity: 0.85; }
+  .dir-input-row { display: flex; gap: 6px; margin-bottom: 12px; }
+  .dir-input-row input { flex: 1; margin-bottom: 0; }
+  .dir-input-row .browse-btn { padding: 10px 14px; white-space: nowrap; flex-shrink: 0; }
+  .dir-browser { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 12px; overflow: hidden; }
+  .dir-browser-nav { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .dir-browser-path { flex: 1; font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .dir-browser-up { padding: 3px 8px; font-size: 12px; }
+  .dir-browser-list { max-height: 180px; overflow-y: auto; }
+  .dir-browser-item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; font-size: 13px; border-bottom: 1px solid rgba(255,255,255,0.04); }
+  .dir-browser-item:last-child { border-bottom: none; }
+  .dir-browser-item:hover { background: rgba(255,255,255,0.08); }
+  .dir-browser-icon { color: var(--accent); font-size: 14px; }
+  .dir-browser-empty { padding: 14px 10px; font-size: 13px; color: var(--text-dim); text-align: center; }
+  .dir-browser-footer { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border); background: var(--surface); justify-content: flex-end; }
+  .dir-browser-footer button { padding: 6px 14px; font-size: 12px; }
   .ctx-pick-list { display: flex; flex-direction: column; gap: 6px; }
   .ctx-pick-row { display: flex; align-items: baseline; gap: 8px; padding: 7px 10px; border-radius: var(--radius); background: var(--surface2); cursor: pointer; }
   .ctx-pick-row:hover { border-color: var(--accent); outline: 1px solid var(--accent); }
@@ -1261,7 +1293,11 @@ function promptAddPanel(defaults) {
         '<input type="text" id="name-input" placeholder="e.g. Frontend, Backend, Tests" title="Optional label for this panel — defaults to the project directory name" />' +
         '<div class="hint">Optional \u2014 defaults to directory name</div>' +
         '<label title="The folder Claude will use as its working directory">Project Directory</label>' +
-        '<input type="text" id="dir-input" value="' + esc(defaultDir) + '" placeholder="e.g. C:\\Users\\you\\myproject" title="Absolute path to the project folder for this Claude session" />' +
+        '<div class="dir-input-row">' +
+          '<input type="text" id="dir-input" value="' + esc(defaultDir) + '" placeholder="e.g. C:\\Users\\you\\myproject" title="Absolute path to the project folder for this Claude session" />' +
+          '<button class="browse-btn" onclick="toggleDirBrowser()" title="Browse for a folder">Browse\u2026</button>' +
+        '</div>' +
+        '<div id="dir-browser" style="display:none"></div>' +
         '<div class="hint">Working directory for this Claude instance</div>' +
         '<label title="Which Claude model this session will use">Model</label>' +
         '<select id="model-input" title="Choose the Claude model for this session">' + modelOptions + '</select>' +
@@ -1309,6 +1345,81 @@ function submitAddPanel() {
 function closeModal() {
   const overlay = document.querySelector('.modal-overlay');
   if (overlay) document.body.removeChild(overlay);
+  _dirBrowserOpen = false;
+}
+
+// ── Directory Browser ──────────────────────────────────────────────────────────
+
+var _dirBrowserOpen = false;
+var _dirBrowserCurrentPath = '';
+
+function toggleDirBrowser() {
+  const browser = document.getElementById('dir-browser');
+  if (!browser) return;
+  if (_dirBrowserOpen) {
+    closeDirBrowser();
+  } else {
+    _dirBrowserOpen = true;
+    const path = (document.getElementById('dir-input').value || '').trim();
+    loadDirBrowser(path || null);
+  }
+}
+
+function loadDirBrowser(path) {
+  const browser = document.getElementById('dir-browser');
+  if (!browser) return;
+  browser.style.display = 'block';
+  browser.innerHTML = '<div class="dir-browser"><div class="dir-browser-nav"><span class="dir-browser-path">Loading\u2026</span></div><div class="dir-browser-list"></div></div>';
+  const url = '/api/browse' + (path ? '?path=' + encodeURIComponent(path) : '');
+  fetch(url).then(function(r) { return r.json(); }).then(function(data) {
+    renderDirBrowser(data);
+  }).catch(function() {
+    browser.innerHTML = '<div class="dir-browser"><div class="dir-browser-empty">Could not load directory.</div></div>';
+  });
+}
+
+function renderDirBrowser(data) {
+  const browser = document.getElementById('dir-browser');
+  if (!browser) return;
+  _dirBrowserCurrentPath = data.path;
+  var upBtn = data.parent
+    ? '<button class="dir-browser-up" data-path="' + esc(data.parent) + '" title="Go up one level">\u2191 Up</button>'
+    : '<button class="dir-browser-up" disabled title="Already at root">\u2191 Up</button>';
+  var nav = '<div class="dir-browser-nav">' + upBtn + '<span class="dir-browser-path" title="' + esc(data.path) + '">' + esc(data.path) + '</span></div>';
+  var items = '';
+  if (data.dirs && data.dirs.length > 0) {
+    items = data.dirs.map(function(d) {
+      return '<div class="dir-browser-item" data-path="' + esc(d.path) + '">' +
+        '<span class="dir-browser-icon">\uD83D\uDCC1</span>' +
+        '<span>' + esc(d.name) + '</span>' +
+        '</div>';
+    }).join('');
+  } else {
+    items = '<div class="dir-browser-empty">No subdirectories</div>';
+  }
+  var footer = '<div class="dir-browser-footer">' +
+    '<button onclick="closeDirBrowser()">Cancel</button>' +
+    '<button class="primary" onclick="selectDirBrowserCurrent()">Use This Folder</button>' +
+    '</div>';
+  browser.innerHTML = '<div class="dir-browser">' + nav + '<div class="dir-browser-list">' + items + '</div>' + footer + '</div>';
+  // Attach click handlers via data-path attributes (safe with backslashes)
+  browser.querySelectorAll('.dir-browser-up[data-path]').forEach(function(el) {
+    el.addEventListener('click', function() { loadDirBrowser(el.getAttribute('data-path')); });
+  });
+  browser.querySelectorAll('.dir-browser-item[data-path]').forEach(function(el) {
+    el.addEventListener('click', function() { loadDirBrowser(el.getAttribute('data-path')); });
+  });
+}
+
+function closeDirBrowser() {
+  var browser = document.getElementById('dir-browser');
+  if (browser) browser.style.display = 'none';
+  _dirBrowserOpen = false;
+}
+
+function selectDirBrowserCurrent() {
+  document.getElementById('dir-input').value = _dirBrowserCurrentPath;
+  closeDirBrowser();
 }
 
 // ── Keyboard Shortcuts ────────────────────────────────────────────────────────
