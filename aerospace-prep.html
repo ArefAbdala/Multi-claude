@@ -824,7 +824,11 @@ function checkAchievements(){
 let sess=null;
 function startSession(topicId,mode){
   updateStreak();
-  const pool=QUESTIONS.filter(q=>q.topic===topicId);
+  const typeOk=mode==='flashcard'?q=>q.type==='flashcard':
+               mode==='match'?q=>q.type==='match':
+               q=>q.type==='multiple_choice'||q.type==='true_false';
+  const pool=QUESTIONS.filter(q=>q.topic===topicId&&typeOk(q));
+  if(!pool.length){alert('No questions available for this mode yet. Try another mode.');return;}
   const weighted=[];
   pool.forEach(q=>{
     const qd=getQ(q.id);
@@ -964,6 +968,7 @@ function renderTopicDetail(topicId){
   if(!td.unlocked){navigate('#topics');return;}
   const qs=QUESTIONS.filter(q=>q.topic===topicId);
   const mc=qs.filter(q=>q.type==='multiple_choice').length;
+  const tf=qs.filter(q=>q.type==='true_false').length;
   const fc=qs.filter(q=>q.type==='flashcard').length;
   const mt=qs.filter(q=>q.type==='match').length;
   set('app-content',`
@@ -977,7 +982,7 @@ function renderTopicDetail(topicId){
       <div class="mode-card" onclick="startSession('${topicId}','learn')">
         <div class="mode-icon">🧠</div>
         <div class="mode-name">Learn</div>
-        <div class="card-sub">${mc} multiple choice</div>
+        <div class="card-sub">${mc} MC · ${tf} T/F</div>
       </div>
       <div class="mode-card" onclick="startSession('${topicId}','flashcard')">
         <div class="mode-icon">🃏</div>
