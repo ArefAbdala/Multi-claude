@@ -1,0 +1,1352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AeroPrep — Aerospace Interview Prep</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" crossorigin="anonymous">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" crossorigin="anonymous"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" crossorigin="anonymous"
+  onload="document.dispatchEvent(new Event('katex-ready'))"></script>
+<style>
+:root{--bg:#0c0c0f;--surface:#141418;--surface2:#1b1b21;--surface3:#24242c;--accent:#d97757;--accent-2:#f0a37f;--accent-soft:rgba(217,119,87,.14);--text:#ececf1;--text-dim:#8b8b98;--border:#26262e;--border-strong:#34343e;--ok:#4ade80;--warn:#fbbf24;--err:#f87171;--radius:8px;--shadow:0 10px 40px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.4);--ease:cubic-bezier(.2,.8,.2,1);--hdr-h:56px;--nav-h:60px}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Segoe UI Variable','Segoe UI',system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
+#app{display:flex;flex-direction:column;height:100%;max-width:800px;margin:0 auto}
+#app-header{height:var(--hdr-h);flex-shrink:0;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 16px;gap:12px;position:sticky;top:0;z-index:10}
+.hdr-logo{font-weight:700;font-size:17px;letter-spacing:-.3px;color:var(--accent)}
+.hdr-logo span{color:var(--text-dim);font-weight:400}
+.hdr-xp{flex:1;min-width:0}
+.xp-label{font-size:11px;color:var(--text-dim);display:flex;justify-content:space-between;margin-bottom:3px}
+.xp-track{height:4px;background:var(--surface3);border-radius:2px;overflow:hidden}
+.xp-fill{height:100%;background:var(--accent);border-radius:2px;transition:width .4s var(--ease)}
+.hdr-streak{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:600;color:var(--warn);background:rgba(251,191,36,.12);border:1px solid rgba(251,191,36,.2);border-radius:20px;padding:4px 10px;flex-shrink:0}
+#bottom-nav{height:var(--nav-h);flex-shrink:0;background:var(--surface);border-top:1px solid var(--border);display:flex;align-items:stretch;padding:0 4px}
+.nav-btn{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:10px;color:var(--text-dim);transition:color .2s;padding:6px 0;border-radius:var(--radius)}
+.nav-btn .nav-icon{font-size:20px;line-height:1}
+.nav-btn.active,.nav-btn:hover{color:var(--accent)}
+#app-content{flex:1;overflow-y:auto;overflow-x:hidden;padding:16px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 20px;border-radius:var(--radius);font-size:14px;font-weight:600;transition:all .2s var(--ease)}
+.btn-primary{background:var(--accent);color:#fff}.btn-primary:hover{background:var(--accent-2)}
+.btn-secondary{background:var(--surface2);color:var(--text);border:1px solid var(--border)}.btn-secondary:hover{border-color:var(--accent);color:var(--accent)}
+.btn-ghost{color:var(--text-dim)}.btn-ghost:hover{color:var(--text)}
+.btn-ok{background:var(--ok);color:#0c0c0f;font-weight:700}.btn-err{background:var(--err);color:#fff;font-weight:700}
+.btn:disabled{opacity:.4;cursor:default}
+.btn-full{width:100%}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;transition:border-color .2s}
+.card:hover{border-color:var(--border-strong)}
+.chip{display:inline-flex;align-items:center;padding:3px 8px;border-radius:20px;font-size:11px;font-weight:600}
+.chip-easy{background:rgba(74,222,128,.12);color:var(--ok);border:1px solid rgba(74,222,128,.2)}
+.chip-medium{background:rgba(251,191,36,.12);color:var(--warn);border:1px solid rgba(251,191,36,.2)}
+.chip-hard{background:rgba(248,113,113,.12);color:var(--err);border:1px solid rgba(248,113,113,.2)}
+.chip-company{background:var(--surface2);color:var(--text-dim);border:1px solid var(--border)}
+.chip-stage{background:var(--accent-soft);color:var(--accent);border:1px solid rgba(217,119,87,.2)}
+.chip-recent{background:rgba(74,222,128,.15);color:var(--ok);border:1px solid rgba(74,222,128,.25)}
+.stats-band{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px}
+.stat-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px 12px;text-align:center}
+.stat-num{font-size:26px;font-weight:700;color:var(--accent)}
+.stat-lbl{font-size:11px;color:var(--text-dim);margin-top:2px}
+.section-title{font-size:13px;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:.7px;margin-bottom:12px}
+.topic-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:20px}
+.topic-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px;cursor:pointer;transition:border-color .2s,transform .15s}
+.topic-card:hover{border-color:var(--accent);transform:translateY(-1px)}
+.topic-card.locked{opacity:.5;cursor:default}
+.topic-card.locked:hover{transform:none;border-color:var(--border)}
+.tc-icon{font-size:24px;margin-bottom:8px}
+.tc-name{font-size:13px;font-weight:600;margin-bottom:6px}
+.tc-bar-track{height:3px;background:var(--surface3);border-radius:2px;overflow:hidden;margin-bottom:6px}
+.tc-bar-fill{height:100%;background:var(--accent);border-radius:2px;transition:width .5s var(--ease)}
+.tc-meta{font-size:11px;color:var(--text-dim)}
+.daily-card{background:var(--surface);border:1px solid var(--accent-soft);border-radius:var(--radius);padding:16px;margin-bottom:20px;cursor:pointer;transition:border-color .2s}
+.daily-card:hover{border-color:var(--accent)}
+.daily-badge{font-size:11px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px}
+.topic-detail-hdr{margin-bottom:20px}
+.topic-hdr-icon{font-size:36px;margin-bottom:8px}
+.topic-hdr-name{font-size:22px;font-weight:700;margin-bottom:4px}
+.topic-hdr-sub{font-size:13px;color:var(--text-dim);margin-bottom:12px}
+.mode-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px}
+.mode-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px;cursor:pointer;text-align:center;transition:all .2s}
+.mode-card:hover,.mode-card.sel{border-color:var(--accent);background:var(--accent-soft)}
+.mode-icon{font-size:22px;margin-bottom:6px}
+.mode-name{font-size:12px;font-weight:600}
+.session-wrap{display:flex;flex-direction:column;min-height:calc(100vh - var(--hdr-h) - var(--nav-h) - 32px)}
+.session-hdr{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.sess-progress{flex:1;height:6px;background:var(--surface3);border-radius:3px;overflow:hidden}
+.sess-progress-fill{height:100%;background:var(--accent);border-radius:3px;transition:width .3s var(--ease)}
+.sess-counter{font-size:12px;color:var(--text-dim);flex-shrink:0}
+.fc-wrap{flex:1;display:flex;flex-direction:column;align-items:center;gap:16px;padding-top:8px}
+.fc-perspective{perspective:1200px;width:100%;max-width:500px}
+.fc-card{position:relative;width:100%;min-height:260px;transform-style:preserve-3d;transition:transform .55s var(--ease);cursor:pointer}
+.fc-card.flipped{transform:rotateY(180deg)}
+.fc-face{position:absolute;inset:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:28px;display:flex;flex-direction:column;align-items:center;justify-content:center;backface-visibility:hidden;-webkit-backface-visibility:hidden;text-align:center}
+.fc-face-back{transform:rotateY(180deg)}
+.fc-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--text-dim);margin-bottom:12px}
+.fc-text{font-size:15px;line-height:1.65;white-space:pre-line}
+.fc-hint{font-size:12px;color:var(--text-dim);margin-top:8px}
+.fc-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:500px;transition:opacity .3s}
+.fc-actions.invisible{opacity:0;pointer-events:none}
+.mc-wrap{flex:1;display:flex;flex-direction:column;gap:16px}
+.mc-question{font-size:16px;font-weight:500;line-height:1.6;padding:20px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
+.mc-choices{display:flex;flex-direction:column;gap:8px}
+.mc-choice{padding:14px 16px;background:var(--surface);border:2px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:14px;text-align:left;transition:all .2s;display:flex;align-items:center;gap:10px}
+.mc-choice:hover:not(:disabled){border-color:var(--accent);background:var(--accent-soft)}
+.mc-choice.correct{border-color:var(--ok)!important;background:rgba(74,222,128,.12)}
+.mc-choice.wrong{border-color:var(--err)!important;background:rgba(248,113,113,.12)}
+.mc-choice:disabled{cursor:default}
+.mc-choice-id{width:24px;height:24px;border-radius:50%;background:var(--surface3);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0}
+.mc-explain{padding:14px 16px;background:var(--surface2);border:1px solid var(--border-strong);border-radius:var(--radius);font-size:13px;line-height:1.65;animation:slide-in .2s var(--ease)}
+.tf-wrap{flex:1;display:flex;flex-direction:column;gap:16px}
+.tf-statement{font-size:16px;font-weight:500;line-height:1.6;padding:24px;background:var(--surface);border:1px solid var(--border);border-radius:12px;text-align:center}
+.tf-btns{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:4px}
+.tf-btn{padding:20px;border-radius:var(--radius);font-size:18px;font-weight:700;border:2px solid var(--border);background:var(--surface);transition:all .2s;cursor:pointer}
+.tf-btn:hover:not(:disabled){transform:scale(1.02)}
+.tf-btn.true-btn:hover:not(:disabled){border-color:var(--ok);background:rgba(74,222,128,.12)}
+.tf-btn.false-btn:hover:not(:disabled){border-color:var(--err);background:rgba(248,113,113,.12)}
+.tf-btn.correct{border-color:var(--ok);background:rgba(74,222,128,.12)}
+.tf-btn.wrong{border-color:var(--err);background:rgba(248,113,113,.12)}
+.match-wrap{flex:1;display:flex;flex-direction:column;gap:12px}
+.match-instr{font-size:14px;color:var(--text-dim);padding:12px 16px;background:var(--surface);border-radius:var(--radius);border:1px solid var(--border)}
+.match-cols{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start}
+.match-col{display:flex;flex-direction:column;gap:8px}
+.match-chip{padding:10px 12px;background:var(--surface);border:2px solid var(--border);border-radius:var(--radius);font-size:12px;cursor:pointer;transition:all .2s;text-align:center;min-height:48px;display:flex;align-items:center;justify-content:center}
+.match-chip:hover:not(.locked):not([disabled]){border-color:var(--accent)}
+.match-chip.sel{border-color:var(--accent);background:var(--accent-soft)}
+.match-chip.locked{border-color:var(--ok);background:rgba(74,222,128,.12);cursor:default}
+.match-chip.wrong-shake{animation:shake .35s var(--ease)}
+.company-tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;margin-bottom:16px;scrollbar-width:none}
+.company-tab{padding:7px 14px;border-radius:20px;font-size:12px;font-weight:600;background:var(--surface);border:1px solid var(--border);white-space:nowrap;cursor:pointer;transition:all .2s}
+.company-tab.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.q-row{padding:14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:8px;cursor:pointer;transition:border-color .2s}
+.q-row:hover{border-color:var(--accent)}
+.q-row-text{font-size:13px;margin-bottom:8px;line-height:1.5}
+.q-row-meta{display:flex;flex-wrap:wrap;gap:6px}
+.complete-wrap{display:flex;flex-direction:column;align-items:center;gap:20px;padding-top:16px}
+.score-ring{position:relative;width:120px;height:120px}
+.score-ring svg{width:120px;height:120px;transform:rotate(-90deg)}
+.score-ring circle{fill:none;stroke-width:10;stroke-linecap:round}
+.score-ring .track{stroke:var(--surface3)}
+.score-ring .fill{stroke:var(--accent);transition:stroke-dasharray .8s var(--ease)}
+.score-pct{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:var(--accent)}
+.xp-breakdown{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;width:100%;max-width:400px}
+.xp-row{display:flex;justify-content:space-between;font-size:13px;padding:4px 0;border-bottom:1px solid var(--border)}
+.xp-row:last-child{border-bottom:none;font-weight:700;color:var(--accent)}
+.ach-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.ach-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px}
+.ach-card.earned{border-color:rgba(217,119,87,.4);background:var(--accent-soft)}
+.ach-card.locked{opacity:.45}
+.ach-icon{font-size:28px;margin-bottom:8px}
+.ach-name{font-size:13px;font-weight:600;margin-bottom:4px}
+.ach-desc{font-size:11px;color:var(--text-dim)}
+.profile-lvl{display:flex;align-items:center;gap:16px;padding:20px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:16px}
+.profile-avatar{width:60px;height:60px;border-radius:50%;background:var(--accent-soft);border:2px solid var(--accent);display:flex;align-items:center;justify-content:center;font-size:24px;flex-shrink:0}
+.profile-lvl-num{font-size:22px;font-weight:700;color:var(--accent)}
+.acc-row{display:flex;align-items:center;gap:10px;font-size:12px;margin-bottom:8px}
+.acc-label{width:130px;color:var(--text-dim);flex-shrink:0}
+.acc-track{flex:1;height:6px;background:var(--surface3);border-radius:3px;overflow:hidden}
+.acc-fill{height:100%;background:var(--accent);border-radius:3px}
+.acc-pct{width:36px;text-align:right;color:var(--text-dim)}
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:100;padding:16px}
+.modal-box{background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;padding:24px;max-width:520px;width:100%;max-height:80vh;overflow-y:auto;box-shadow:var(--shadow)}
+.hidden{display:none!important}
+#xp-toast{position:fixed;top:70px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid var(--accent-soft);border-radius:20px;padding:8px 18px;font-size:13px;font-weight:700;color:var(--accent);box-shadow:var(--shadow);z-index:200;animation:toast-in .35s var(--ease) forwards}
+#ach-toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid var(--warn);border-radius:12px;padding:12px 18px;font-size:13px;font-weight:600;color:var(--warn);box-shadow:var(--shadow);z-index:200;min-width:220px;text-align:center;animation:toast-in .35s var(--ease) forwards}
+#level-up-overlay{position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:300;flex-direction:column;gap:16px;animation:fade-in .3s var(--ease)}
+.lvlup-num{font-size:72px;font-weight:800;color:var(--accent);animation:pop .5s var(--ease)}
+@keyframes toast-in{from{opacity:0;transform:translateX(-50%) translateY(-8px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+@keyframes fade-in{from{opacity:0}to{opacity:1}}
+@keyframes pop{0%{transform:scale(.6)}60%{transform:scale(1.15)}100%{transform:scale(1)}}
+@keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}
+@keyframes slide-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+.anim-slide{animation:slide-in .25s var(--ease)}
+.katex{font-size:1.05em}.katex-display{margin:.6em 0;overflow-x:auto}
+@media(max-width:420px){.topic-grid,.ach-grid{grid-template-columns:1fr}.mode-grid{grid-template-columns:1fr}.tf-btns{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="app-header"></header>
+  <main id="app-content"></main>
+  <nav id="bottom-nav"></nav>
+</div>
+<div id="xp-toast" class="hidden"></div>
+<div id="level-up-overlay" class="hidden"></div>
+<div id="ach-toast" class="hidden"></div>
+<div id="modal-overlay" class="modal-overlay hidden" onclick="if(event.target===this)closeModal()">
+  <div class="modal-box"><div id="modal-body"></div></div>
+</div>
+<script>
+const TOPICS={
+  aerodynamics:        {id:'aerodynamics',       name:'Aerodynamics',       icon:'🌊',unlockAt:1,color:'#60a5fa'},
+  structures:          {id:'structures',          name:'Structures',          icon:'🔧',unlockAt:1,color:'#a78bfa'},
+  orbital_mechanics:   {id:'orbital_mechanics',  name:'Orbital Mechanics',  icon:'🛸',unlockAt:2,color:'#34d399'},
+  propulsion:          {id:'propulsion',          name:'Propulsion',          icon:'🚀',unlockAt:2,color:'#f97316'},
+  control_systems:     {id:'control_systems',    name:'Control Systems',    icon:'🎛️',unlockAt:3,color:'#fb7185'},
+  systems_engineering: {id:'systems_engineering',name:'Systems Engineering',icon:'📐',unlockAt:3,color:'#e879f9'},
+  flight_mechanics:    {id:'flight_mechanics',   name:'Flight Mechanics',   icon:'✈️',unlockAt:4,color:'#fbbf24'},
+};
+const COMPANIES={
+  spacex:    {id:'spacex',    name:'SpaceX',          icon:'🚀'},
+  nasa:      {id:'nasa',      name:'NASA',            icon:'🔵'},
+  boeing:    {id:'boeing',    name:'Boeing',          icon:'✈️'},
+  lockheed:  {id:'lockheed',  name:'Lockheed Martin', icon:'⭐'},
+  raytheon:  {id:'raytheon',  name:'Raytheon',        icon:'🛡️'},
+  blueorigin:{id:'blueorigin',name:'Blue Origin',     icon:'🔵'},
+  northrop:  {id:'northrop',  name:'Northrop Grumman',icon:'🛩️'},
+  ge:        {id:'ge',        name:'GE Aerospace',    icon:'⚙️'},
+};
+const LEVEL_THRESHOLDS=[0,100,250,500,850,1350,2000,2800,3750,4850,6200,7800,9700,12000,15000];
+const ACHIEVEMENTS=[
+  {id:'first_q',   name:'First Flight',    icon:'🛫',desc:'Answer your first question'},
+  {id:'first_sess',name:'Session Pilot',   icon:'✅',desc:'Complete your first study session'},
+  {id:'streak_3',  name:'3-Day Streak',    icon:'🔥',desc:'Study 3 days in a row'},
+  {id:'streak_7',  name:'Weekly Warrior',  icon:'🌟',desc:'Maintain a 7-day streak'},
+  {id:'streak_30', name:'Iron Discipline', icon:'💎',desc:'30-day streak'},
+  {id:'perfect',   name:'Ace It',          icon:'💯',desc:'Perfect score on a session (10+ questions)'},
+  {id:'hard_50',   name:'Hard Mode',       icon:'🔬',desc:'Answer 50 hard questions correctly'},
+  {id:'all_topics',name:'Renaissance',     icon:'🎓',desc:'Study all 7 topics'},
+  {id:'all_cos',   name:'Industry Scout',  icon:'🏢',desc:'Browse all 8 companies'},
+  {id:'mastered',  name:'Topic Master',    icon:'🏆',desc:'Reach 90% mastery in one topic'},
+  {id:'q100',      name:'Century Club',    icon:'💫',desc:'Answer 100 questions'},
+  {id:'q500',      name:'Deep Knowledge',  icon:'📚',desc:'Answer 500 questions'},
+  {id:'recovery',  name:'Comeback Kid',    icon:'💪',desc:'Answer correctly after 3 wrong in a row'},
+  {id:'speed_5',   name:'Speed Round',     icon:'⚡',desc:'Answer 5 questions in under 60 seconds'},
+  {id:'midnight',  name:'Night Owl',       icon:'🦉',desc:'Study past midnight'},
+  {id:'aero_ace',  name:'Aero Ace',        icon:'🌊',desc:'Master the Aerodynamics topic'},
+  {id:'orbital',   name:'Orbital Ranger',  icon:'🛸',desc:'Master the Orbital Mechanics topic'},
+  {id:'rocket_sci',name:'Rocket Scientist',icon:'🚀',desc:'Master all 7 topics'},
+];
+
+// === QUESTIONS ===
+const QUESTIONS=[
+// ---- AERODYNAMICS (15) ----
+{id:'aero-mc-001',topic:'aerodynamics',subtopic:'fundamentals',difficulty:'easy',type:'multiple_choice',
+ question:"According to Bernoulli's principle, as fluid velocity increases along a streamline:",
+ choices:[{id:'a',text:'Static pressure increases',correct:false},{id:'b',text:'Static pressure decreases',correct:true},{id:'c',text:'Total pressure increases',correct:false},{id:'d',text:'Dynamic pressure is constant',correct:false}],
+ explanation:"Bernoulli: $$P + \\frac{1}{2}\\rho V^2 = \\text{const}$$ (inviscid, incompressible, steady, along streamline). As \\(V\\uparrow\\), static pressure \\(P\\downarrow\\) to conserve total pressure \\(p_t = P + \\frac{1}{2}\\rho V^2\\).",
+ companies:['Boeing','NASA'],stages:['Phone Screen'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
+
+{id:'aero-mc-002',topic:'aerodynamics',subtopic:'boundary_layer',difficulty:'medium',type:'multiple_choice',
+ question:"On a smooth flat plate in low-turbulence flow, boundary layer transition typically begins near local Reynolds number:",
+ choices:[{id:'a',text:'1×10⁴',correct:false},{id:'b',text:'1×10⁵',correct:false},{id:'c',text:'5×10⁵',correct:true},{id:'d',text:'5×10⁷',correct:false}],
+ explanation:"Critical \\(Re_x = \\rho V x/\\mu \\approx 5\\times10^5\\) for a smooth plate in low-turbulence flow. Surface roughness and freestream turbulence lower it. Above \\(Re_{x,cr}\\), inertial forces dominate viscous forces and flow becomes turbulent.",
+ companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'aero-mc-003',topic:'aerodynamics',subtopic:'compressible',difficulty:'hard',type:'multiple_choice',
+ question:"At M=2, a normal shock forms at a Pitot tube face. The total pressure ratio p₀₂/p₀₁ is approximately:",
+ choices:[{id:'a',text:'0.50',correct:false},{id:'b',text:'0.72',correct:true},{id:'c',text:'0.88',correct:false},{id:'d',text:'1.00 (conserved)',correct:false}],
+ explanation:"Normal shock M₁=2, γ=1.4: static ratio p₂/p₁=4.5, downstream M₂≈0.577. Combining isentropic relations before and after: $$\\frac{p_{t2}}{p_{t1}} \\approx 0.721$$ Total pressure always decreases across a shock — it is an irreversible (entropy-generating) process.",
+ companies:['Lockheed Martin','NASA'],stages:['Technical Interview','Onsite'],recentlyAsked:true,recentlyAskedAt:'2024-Q3',xpReward:25},
+
+{id:'aero-mc-004',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'easy',type:'multiple_choice',
+ question:"The induced drag coefficient CDᵢ for a finite wing is:",
+ choices:[{id:'a',text:'CDᵢ = CL²/(π e AR)',correct:true},{id:'b',text:'CDᵢ = CL / AR',correct:false},{id:'c',text:'CDᵢ = CL² AR / π',correct:false},{id:'d',text:'CDᵢ = CL / (π e)',correct:false}],
+ explanation:"Prandtl lifting-line: $$C_{D_i} = \\frac{C_L^2}{\\pi e AR}$$ where \\(e\\) = Oswald efficiency (0 < e ≤ 1) and AR = aspect ratio. For an elliptical planform e=1. Higher AR or winglets reduce induced drag — why long-range airliners use high-AR wings.",
+ companies:['Boeing','NASA','Lockheed Martin'],stages:['Phone Screen','Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
+
+{id:'aero-mc-005',topic:'aerodynamics',subtopic:'compressible',difficulty:'medium',type:'multiple_choice',
+ question:"The Prandtl-Glauert correction Cp = Cp_inc / √(1−M²) is valid for:",
+ choices:[{id:'a',text:'All Mach numbers below 1',correct:false},{id:'b',text:'Subsonic compressible flow away from M≈1 (M < ~0.7)',correct:true},{id:'c',text:'Supersonic flow only',correct:false},{id:'d',text:'Incompressible flow (M → 0)',correct:false}],
+ explanation:"$$C_p = \\frac{C_{p,inc}}{\\sqrt{1-M_\\infty^2}}$$ Valid only for subsonic compressible flow, far from sonic speed. The formula is singular at M=1 (Prandtl-Glauert singularity). Practical limit ~M=0.7. Transonic flows require different corrections (Kármán-Tsien, Laitone).",
+ companies:['Boeing','GE Aerospace'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'aero-mc-006',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'medium',type:'multiple_choice',
+ question:"Thin airfoil theory for 2D incompressible flow gives lift curve slope dCL/dα equal to:",
+ choices:[{id:'a',text:'2π per radian',correct:true},{id:'b',text:'π per radian',correct:false},{id:'c',text:'4π per radian',correct:false},{id:'d',text:'0.11 per degree (same thing)',correct:false}],
+ explanation:"Thin airfoil theory: $$\\frac{dC_L}{d\\alpha} = 2\\pi\\ \\text{rad}^{-1} \\approx 0.1097\\ \\text{deg}^{-1}$$ Note: 0.11/deg ≠ 2π/rad (2π/rad ≈ 6.28/rad). For finite wings, Prandtl lifting-line gives \\(a_w = 2\\pi AR/(AR+2)\\).",
+ companies:['Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'aero-mc-007',topic:'aerodynamics',subtopic:'compressible',difficulty:'medium',type:'multiple_choice',
+ question:"Wave drag on a transonic aircraft begins to appear significantly above:",
+ choices:[{id:'a',text:'M = 0.3',correct:false},{id:'b',text:'The critical Mach number Mcr',correct:true},{id:'c',text:'M = 1.0 exactly',correct:false},{id:'d',text:'The drag divergence Mach MDD',correct:false}],
+ explanation:"\\(M_{cr}\\) = freestream Mach at which local supersonic flow first appears on the wing. Above \\(M_{cr}\\), shockwaves form and wave drag appears. \\(M_{DD}\\) (where \\(dC_D/dM\\) becomes large) is slightly above \\(M_{cr}\\). Supercritical airfoils raise \\(M_{cr}\\) by flattening the suction peak.",
+ companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'aero-fc-001',topic:'aerodynamics',subtopic:'fundamentals',difficulty:'easy',type:'flashcard',
+ front:"State Bernoulli's equation for incompressible flow and its four key assumptions.",
+ back:"$$P + \\frac{1}{2}\\rho V^2 + \\rho g h = \\text{const (along a streamline)}$$\n\nAssumptions:\n1. Inviscid (no viscosity)\n2. Incompressible (ρ = const)\n3. Steady flow\n4. Along a single streamline\n\nTotal pressure \\(p_t = P + \\frac{1}{2}\\rho V^2\\) is conserved in this model.",
+ companies:['Boeing','NASA','SpaceX'],stages:['Phone Screen'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
+
+{id:'aero-fc-002',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'easy',type:'flashcard',
+ front:"Define the lift coefficient CL — formula, what makes it dimensionless, and its key uses.",
+ back:"$$C_L = \\frac{L}{q_\\infty S} = \\frac{L}{\\frac{1}{2}\\rho_\\infty V_\\infty^2 S}$$\n\n• Dimensionless — captures aerodynamic shape independent of size/speed\n• At fixed \\(C_L\\), lift scales with \\(\\rho V^2 S\\)\n• Stall: \\(\\alpha > \\alpha_{stall}\\) → \\(C_L\\) drops sharply\n• Thin airfoil theory: \\(C_L = 2\\pi\\alpha\\) (symmetric, 2D, incompressible)",
+ companies:['Boeing','NASA','Lockheed Martin'],stages:['Phone Screen','Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2025-Q1',xpReward:10},
+
+{id:'aero-fc-003',topic:'aerodynamics',subtopic:'boundary_layer',difficulty:'medium',type:'flashcard',
+ front:"Define the Reynolds number and explain how it governs boundary layer behavior.",
+ back:"$$Re = \\frac{\\rho V L}{\\mu} = \\frac{V L}{\\nu}$$\n\nRatio of inertial to viscous forces.\n\n• Low Re: laminar BL — low friction, separates easily\n• High Re: turbulent BL — higher friction, resists separation\n• Flat plate transition: \\(Re_x \\approx 3\\times10^5\\) to \\(10^6\\)\n• Turbulent BL: \\(\\delta \\propto x^{4/5}\\); laminar: \\(\\delta \\propto x^{1/2}\\)",
+ companies:['Boeing','NASA','GE Aerospace'],stages:['Phone Screen','Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'aero-fc-004',topic:'aerodynamics',subtopic:'compressible',difficulty:'medium',type:'flashcard',
+ front:"Compare normal shocks and oblique shocks — formation, key differences, and what is conserved.",
+ back:"Normal shock:\n• Perpendicular to flow; downstream is always SUBSONIC\n• Maximum total pressure loss for given upstream Mach\n• Forms in front of blunt bodies, in overexpanded nozzles\n\nOblique shock:\n• Inclined at shock angle β; downstream can remain supersonic\n• Less total pressure loss; governed by θ-β-M relation\n• Forms at sharp compression corners\n\nBoth: \\(p_t\\) decreases; static p, T, ρ increase; total enthalpy conserved.",
+ companies:['Lockheed Martin','SpaceX','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'aero-tf-001',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'easy',type:'true_false',
+ statement:"A symmetric airfoil generates zero lift at zero angle of attack.",
+ isTrue:true,
+ explanation:"TRUE. No camber → identical pressure distributions on upper and lower surfaces at α=0° → net lift = 0, C_L = 0. Thin airfoil theory: \\(C_L = 2\\pi\\alpha\\), confirming \\(C_L = 0\\) at \\(\\alpha = 0\\) for a symmetric airfoil.",
+ companies:['Boeing','NASA'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
+
+{id:'aero-tf-002',topic:'aerodynamics',subtopic:'compressible',difficulty:'medium',type:'true_false',
+ statement:"Total (stagnation) pressure is conserved across a normal shock wave.",
+ isTrue:false,
+ explanation:"FALSE. A shock is an irreversible process — entropy increases. Total pressure ALWAYS decreases: \\(\\Delta s = -R\\ln(p_{t2}/p_{t1}) > 0\\). Only total enthalpy (total temperature for calorically perfect gas) is conserved. Total pressure recovery at M=2: \\(p_{t2}/p_{t1} \\approx 0.72\\).",
+ companies:['Lockheed Martin','SpaceX'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'aero-tf-003',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'easy',type:'true_false',
+ statement:"Increasing wing aspect ratio reduces induced drag for a fixed lift coefficient.",
+ isTrue:true,
+ explanation:"TRUE. $$C_{D_i} = \\frac{C_L^2}{\\pi e AR}$$ Since \\(C_{D_i} \\propto 1/AR\\), increasing AR directly reduces induced drag. High-AR wings on gliders (AR≈20-30) and long-range airliners (777X: AR≈10) exploit this principle.",
+ companies:['Boeing','NASA'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
+
+{id:'aero-mt-001',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'medium',type:'match',
+ instruction:"Match each aerodynamic drag component to its physical mechanism:",
+ pairs:[
+  {leftId:'A',left:'Skin friction drag', rightId:'1',right:'Viscous shear stress on wetted surface'},
+  {leftId:'B',left:'Pressure (form) drag',rightId:'2',right:'Low-pressure wake behind separated flow'},
+  {leftId:'C',left:'Induced drag',        rightId:'3',right:'Energy lost to wingtip vortex formation'},
+  {leftId:'D',left:'Wave drag',           rightId:'4',right:'Shock waves above critical Mach number'}
+ ],
+ explanation:"Drag polar: $$C_D = C_{D_0} + \\frac{C_L^2}{\\pi e AR}$$ where \\(C_{D_0}\\)= parasite drag (friction+form) and the second term = induced drag. Wave drag appears only above \\(M_{cr}\\).",
+ companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:20},
+
+// ---- STRUCTURES (13) ----
+{id:'strc-mc-001',topic:'structures',subtopic:'stress',difficulty:'easy',type:'multiple_choice',
+ question:"For a circular hole in an infinite plate under uniform uniaxial tension, the theoretical stress concentration factor Kt is:",
+ choices:[{id:'a',text:'1',correct:false},{id:'b',text:'3',correct:true},{id:'c',text:'2π',correct:false},{id:'d',text:'It depends on hole diameter',correct:false}],
+ explanation:"Kirsch (1898): $$K_t = \\frac{\\sigma_{max}}{\\sigma_{nom}} = 3$$ Maximum stress at the hole edge, perpendicular to loading. This is a classic result used in preliminary fatigue analysis. For non-circular holes, \\(K_t\\) is obtained from Peterson's charts or FEA.",
+ companies:['Boeing','Raytheon','NASA'],stages:['Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q3',xpReward:10},
+
+{id:'strc-mc-002',topic:'structures',subtopic:'composites',difficulty:'medium',type:'multiple_choice',
+ question:"CFRP is described as 'orthotropic,' meaning its mechanical properties:",
+ choices:[{id:'a',text:'Are the same in all directions',correct:false},{id:'b',text:'Differ in two perpendicular directions',correct:false},{id:'c',text:'Differ in three mutually perpendicular directions (fiber, transverse, through-thickness)',correct:true},{id:'d',text:'Are defined by only two elastic constants',correct:false}],
+ explanation:"Orthotropic: 3 planes of symmetry, 9 independent elastic constants (\\(E_1,E_2,E_3,\\nu_{12},\\nu_{13},\\nu_{23},G_{12},G_{13},G_{23}\\)). Unidirectional CFRP: fiber direction \\(E_1\\approx140\\) GPa; transverse (resin-dominated) \\(E_2\\approx10\\) GPa. Proper ply angle selection is critical.",
+ companies:['Raytheon','Northrop Grumman','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'strc-mc-003',topic:'structures',subtopic:'fatigue',difficulty:'easy',type:'multiple_choice',
+ question:"Fatigue cracks in metallic aerospace structures most commonly initiate at:",
+ choices:[{id:'a',text:'The neutral axis of a beam in bending',correct:false},{id:'b',text:'Surface stress concentrations: holes, notches, corrosion pits',correct:true},{id:'c',text:'The centroid of the cross-section',correct:false},{id:'d',text:'Randomly throughout the volume',correct:false}],
+ explanation:"Fatigue is surface-sensitive. Stress concentrations create \\(\\sigma_{local} = K_t\\cdot\\sigma_{nom}\\). Since life \\(\\propto 1/\\sigma^b\\) (\\(b\\approx3\\mbox{-}6\\)), even small \\(K_t\\) values dramatically reduce life. The neutral axis has zero stress — cracks never start there.",
+ companies:['Raytheon','Boeing','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'strc-mc-004',topic:'structures',subtopic:'fatigue',difficulty:'medium',type:'multiple_choice',
+ question:"The endurance limit Se on an S-N curve represents:",
+ choices:[{id:'a',text:'Stress at which 50% of specimens fail',correct:false},{id:'b',text:'UTS divided by a safety factor',correct:false},{id:'c',text:'Stress amplitude below which infinite fatigue life is theoretically possible',correct:true},{id:'d',text:'Stress at 10⁴ cycles',correct:false}],
+ explanation:"For steels and some Ti alloys, the S-N curve becomes horizontal at \\(N\\approx10^6\\mbox{-}10^7\\) cycles. The corresponding stress amplitude is \\(S_e\\). Design rule: \\(\\sigma_a < S_e\\) → infinite life. IMPORTANT: aluminum alloys have NO true endurance limit — their S-N curve slopes continuously downward.",
+ companies:['NASA','Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'strc-mc-005',topic:'structures',subtopic:'composites',difficulty:'hard',type:'multiple_choice',
+ question:"In Classical Lamination Theory (CLT), the [B] coupling matrix is non-zero when:",
+ choices:[{id:'a',text:'The laminate contains 0° plies',correct:false},{id:'b',text:'The laminate is unsymmetric about its mid-plane',correct:true},{id:'c',text:'The laminate has more than 4 plies',correct:false},{id:'d',text:'The laminate is loaded in compression',correct:false}],
+ explanation:"CLT constitutive relation: $$\\begin{pmatrix}N\\\\M\\end{pmatrix}=\\begin{bmatrix}A&B\\\\B&D\\end{bmatrix}\\begin{pmatrix}\\varepsilon^0\\\\\\kappa\\end{pmatrix}$$ [B]=coupling stiffness. For a symmetric laminate, each ply above the mid-plane has a matching ply below → [B]=[0]. Unsymmetric laminates ([B]≠[0]) twist or bend under in-plane loads.",
+ companies:['Boeing','Lockheed Martin'],stages:['Onsite'],recentlyAsked:false,xpReward:25},
+
+{id:'strc-mc-006',topic:'structures',subtopic:'fatigue',difficulty:'easy',type:'multiple_choice',
+ question:"Miner's rule predicts fatigue failure when:",
+ choices:[{id:'a',text:'∑(nᵢ/Nᵢ) ≥ 1.0',correct:true},{id:'b',text:'Any single cycle ratio nᵢ/Nᵢ exceeds 0.5',correct:false},{id:'c',text:'Maximum stress exceeds yield in any cycle',correct:false},{id:'d',text:'∑(nᵢ·Nᵢ) ≥ N_max',correct:false}],
+ explanation:"Miner's linear damage rule: $$D = \\sum_i \\frac{n_i}{N_i} \\geq 1 \\implies \\text{failure}$$ where \\(n_i\\) = applied cycles at stress level \\(i\\), \\(N_i\\) = cycles to failure from S-N curve. Limitation: assumes linear, sequence-independent damage. Conservative designs use \\(D_{crit} < 1\\) (e.g., 0.5–0.7).",
+ companies:['NASA','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'strc-fc-001',topic:'structures',subtopic:'elasticity',difficulty:'easy',type:'flashcard',
+ front:"State Hooke's law for a linear elastic isotropic material in 1D and 3D, and define Young's modulus E.",
+ back:"1D: $$\\sigma = E\\varepsilon$$\n3D (isotropic): $$\\varepsilon_x = \\frac{1}{E}[\\sigma_x - \\nu(\\sigma_y+\\sigma_z)]$$\n\n• E = Young's modulus = slope of linear region of stress-strain curve\n• ν = Poisson's ratio ≈ 0.3 for metals\n• Steel: E≈207 GPa; Aluminum: E≈70 GPa; CFRP (0°): E≈140 GPa\n• Shear modulus (isotropic): \\(G = E/[2(1+\\nu)]\\)",
+ companies:['Boeing','Raytheon','NASA'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
+
+{id:'strc-fc-002',topic:'structures',subtopic:'failure',difficulty:'medium',type:'flashcard',
+ front:"State the von Mises yield criterion and explain when it predicts yielding.",
+ back:"3D: $$\\sigma_{VM} = \\sqrt{\\frac{(\\sigma_1-\\sigma_2)^2+(\\sigma_2-\\sigma_3)^2+(\\sigma_3-\\sigma_1)^2}{2}} \\leq \\sigma_y$$\n2D: $$\\sigma_{VM} = \\sqrt{\\sigma_x^2 - \\sigma_x\\sigma_y + \\sigma_y^2 + 3\\tau_{xy}^2}$$\n\nYielding when: \\(\\sigma_{VM} = \\sigma_y\\)\n\nBased on distortion energy theory. More accurate than Tresca for ductile metals. Widely used in aerospace FEA margin-of-safety calculations.",
+ companies:['Boeing','Raytheon','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'strc-fc-003',topic:'structures',subtopic:'stress',difficulty:'medium',type:'flashcard',
+ front:"Define the stress concentration factor Kt and explain its role in fatigue design.",
+ back:"$$K_t = \\frac{\\sigma_{max}}{\\sigma_{nom}}$$\n\nGeometric concentrators: circular hole (Kt=3), notches, fillets, threads.\n\nFatigue design:\n$$\\sigma_{local} = K_t \\cdot \\sigma_{nom}$$\nReducing Kt through larger fillets significantly extends life since life \\(\\propto \\sigma^{-b}\\), \\(b\\approx3\\mbox{-}6\\).\n\nFracture mechanics criterion: $$K_I = \\sigma\\sqrt{\\pi a}\\cdot Y \\leq K_{Ic}$$",
+ companies:['Boeing','Raytheon','Northrop Grumman'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'strc-tf-001',topic:'structures',subtopic:'fatigue',difficulty:'easy',type:'true_false',
+ statement:"Fatigue cracks in metallic structures typically initiate at the neutral axis of a beam in bending.",
+ isTrue:false,
+ explanation:"FALSE. The neutral axis has zero bending stress — the last place fatigue initiates. Cracks start at surface stress concentrations (holes, notches, corrosion pits) where \\(\\sigma_{local}=K_t\\cdot\\sigma_{nom}\\) is maximum. For a bending beam, the outer fibers combined with surface imperfections are the initiation sites.",
+ companies:['Boeing','Raytheon'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
+
+{id:'strc-tf-002',topic:'structures',subtopic:'materials',difficulty:'easy',type:'true_false',
+ statement:"7075-T6 aluminum has higher tensile strength than 2024-T3 aluminum.",
+ isTrue:true,
+ explanation:"TRUE. 7075-T6: UTS≈572 MPa, Yield≈503 MPa. 2024-T3: UTS≈483 MPa, Yield≈345 MPa. However, 7075 is more susceptible to stress corrosion cracking. 2024 (or Alclad) is preferred for fuselage skins (damage tolerance); 7075 is used for spars and structural members in protected environments.",
+ companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'strc-tf-003',topic:'structures',subtopic:'composites',difficulty:'medium',type:'true_false',
+ statement:"A [±45]s CFRP laminate has higher in-plane shear stiffness than a [0/90]s laminate of the same material.",
+ isTrue:true,
+ explanation:"TRUE. ±45° plies are optimally oriented for in-plane shear — fiber directions align with principal stresses under shear loading: $$G_{xy}^{[\\pm45]} \\approx E_1/4$$ A [0/90] laminate relies on the matrix-dominated transverse stiffness \\(E_2\\) for shear, giving much lower \\(G_{xy}\\). Structural skins include [±45] plies specifically for shear stiffness.",
+ companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'strc-mt-001',topic:'structures',subtopic:'failure',difficulty:'medium',type:'match',
+ instruction:"Match each structural failure mode to its defining characteristic:",
+ pairs:[
+  {leftId:'A',left:'Fatigue',  rightId:'1',right:'Progressive cracking under cyclic loading'},
+  {leftId:'B',left:'Creep',    rightId:'2',right:'Time-dependent deformation at elevated temperature'},
+  {leftId:'C',left:'Buckling', rightId:'3',right:'Sudden lateral deflection under compressive load'},
+  {leftId:'D',left:'Fracture', rightId:'4',right:'Crack propagation when KI reaches KIc'}
+ ],
+ explanation:"Fracture toughness: $$K_I = \\sigma_f\\sqrt{\\pi a}\\cdot Y \\leq K_{Ic}$$ Core LEFM equation for damage tolerance design. Euler buckling: \\(P_{cr} = \\pi^2 EI/(KL)^2\\). Each failure mode requires a different design strategy and certification approach.",
+ companies:['Raytheon','Northrop Grumman','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:20},
+
+// ---- ORBITAL MECHANICS (13) ----
+{id:'orbt-mc-001',topic:'orbital_mechanics',subtopic:'maneuvers',difficulty:'easy',type:'multiple_choice',
+ question:"A spacecraft in a circular orbit uses a Hohmann transfer to reach a higher circular orbit. How many engine burns are required?",
+ choices:[{id:'a',text:'One',correct:false},{id:'b',text:'Two',correct:true},{id:'c',text:'Three',correct:false},{id:'d',text:'Continuous thrust',correct:false}],
+ explanation:"Hohmann: ①Burn at periapsis to raise apogee: $$\\Delta v_1 = \\sqrt{\\frac{\\mu}{r_1}}\\left(\\sqrt{\\frac{2r_2}{r_1+r_2}}-1\\right)$$ ②Burn at apoapsis to circularize: $$\\Delta v_2 = \\sqrt{\\frac{\\mu}{r_2}}\\left(1-\\sqrt{\\frac{2r_1}{r_1+r_2}}\\right)$$ Minimum-energy two-burn transfer between co-planar circular orbits.",
+ companies:['SpaceX','NASA'],stages:['Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
+
+{id:'orbt-mc-002',topic:'orbital_mechanics',subtopic:'orbit_equations',difficulty:'easy',type:'multiple_choice',
+ question:"From the vis-viva equation, orbital velocity for a circular orbit at radius r is:",
+ choices:[{id:'a',text:'v = √(μ/r)',correct:true},{id:'b',text:'v = √(2μ/r)',correct:false},{id:'c',text:'v = μ/r',correct:false},{id:'d',text:'v = √(μ·r)',correct:false}],
+ explanation:"Vis-viva: $$v^2 = \\mu\\left(\\frac{2}{r}-\\frac{1}{a}\\right)$$ For a circular orbit \\(r=a\\): $$v^2 = \\mu\\left(\\frac{2}{r}-\\frac{1}{r}\\right) = \\frac{\\mu}{r}$$ So \\(v_{circ}=\\sqrt{\\mu/r}\\). LEO (r≈6778 km): v≈7.67 km/s. GEO (r≈42164 km): v≈3.07 km/s.",
+ companies:['SpaceX','NASA','Blue Origin'],stages:['Phone Screen','Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
+
+{id:'orbt-mc-003',topic:'orbital_mechanics',subtopic:'orbit_equations',difficulty:'easy',type:'multiple_choice',
+ question:"In an elliptical orbit, orbital speed is maximum at:",
+ choices:[{id:'a',text:'Periapsis (closest approach)',correct:true},{id:'b',text:'Apoapsis (farthest point)',correct:false},{id:'c',text:'The semi-latus rectum',correct:false},{id:'d',text:'Speed is constant throughout',correct:false}],
+ explanation:"Conservation of specific orbital energy: $$\\mathcal{E} = \\frac{v^2}{2}-\\frac{\\mu}{r} = -\\frac{\\mu}{2a} = \\text{const}$$ As r decreases at periapsis, kinetic energy increases. At periapsis \\(r_p=a(1-e)\\): $$v_p = \\sqrt{\\frac{\\mu}{a}\\cdot\\frac{1+e}{1-e}}$$",
+ companies:['SpaceX','NASA'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
+
+{id:'orbt-mc-004',topic:'orbital_mechanics',subtopic:'maneuvers',difficulty:'medium',type:'multiple_choice',
+ question:"A bi-elliptic transfer is more ΔV-efficient than a Hohmann transfer when the orbit ratio r₂/r₁ exceeds approximately:",
+ choices:[{id:'a',text:'2.0',correct:false},{id:'b',text:'5.0',correct:false},{id:'c',text:'11.94',correct:true},{id:'d',text:'Any ratio > 1',correct:false}],
+ explanation:"The critical ratio for bi-elliptic advantage is \\(r_2/r_1 \\approx 11.94\\). Above this, the indirect path through a highly eccentric intermediate orbit saves total ΔV despite using 3 burns. Below this threshold, Hohmann is more efficient. The savings at the threshold can reach ~8% ΔV.",
+ companies:['SpaceX','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'orbt-mc-005',topic:'orbital_mechanics',subtopic:'elements',difficulty:'easy',type:'multiple_choice',
+ question:"Which orbital element determines the shape of an orbit?",
+ choices:[{id:'a',text:'Semi-major axis a',correct:false},{id:'b',text:'Eccentricity e',correct:true},{id:'c',text:'Inclination i',correct:false},{id:'d',text:'True anomaly ν',correct:false}],
+ explanation:"Eccentricity defines shape: e=0 (circular), 0<e<1 (elliptical), e=1 (parabolic, escape), e>1 (hyperbolic). Semi-major axis a defines orbit SIZE and energy. Inclination i, RAAN Ω, argument of periapsis ω orient the orbit; true anomaly ν gives spacecraft position on it.",
+ companies:['SpaceX','NASA','Lockheed Martin'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
+
+{id:'orbt-mc-006',topic:'orbital_mechanics',subtopic:'elements',difficulty:'medium',type:'multiple_choice',
+ question:"The orbital radius of geostationary orbit (GEO) is approximately:",
+ choices:[{id:'a',text:'6,371 km (Earth radius)',correct:false},{id:'b',text:'42,164 km from Earth center',correct:true},{id:'c',text:'384,400 km (lunar distance)',correct:false},{id:'d',text:'100,000 km',correct:false}],
+ explanation:"GEO period = sidereal day = 86164 s. Kepler's Third Law: $$a = \\left(\\frac{\\mu T^2}{4\\pi^2}\\right)^{1/3} = \\left(\\frac{3.986\\times10^5\\times86164^2}{4\\pi^2}\\right)^{1/3} \\approx 42164 \\text{ km}$$ Altitude above surface ≈ 35,786 km.",
+ companies:['Lockheed Martin','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'orbt-fc-001',topic:'orbital_mechanics',subtopic:'orbit_equations',difficulty:'easy',type:'flashcard',
+ front:"State the vis-viva equation and explain what each term represents.",
+ back:"$$v^2 = \\mu\\left(\\frac{2}{r}-\\frac{1}{a}\\right)$$\n\n• v = spacecraft speed at radius r\n• μ = GM = gravitational parameter\n• r = current distance from center\n• a = semi-major axis (defines orbit energy)\n\nSpecial cases:\n• Circular: r=a → v=√(μ/r)\n• Escape: a=∞ → v_esc=√(2μ/r)\n• At periapsis: r=a(1−e)\n• At apoapsis: r=a(1+e)",
+ companies:['SpaceX','NASA','Blue Origin'],stages:['Phone Screen','Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
+
+{id:'orbt-fc-002',topic:'orbital_mechanics',subtopic:'orbit_equations',difficulty:'easy',type:'flashcard',
+ front:"State Kepler's Third Law and explain its practical implication for orbit period.",
+ back:"$$T^2 = \\frac{4\\pi^2}{\\mu}a^3 \\implies T \\propto a^{3/2}$$\n\nPeriod scales with semi-major axis to the 3/2 power.\n\nExamples:\n• LEO at 400 km: T≈92 min\n• GEO at 42,164 km: T=24 hr (synchronous)\n• Moon at 384,400 km: T≈27.3 days\n• Doubling a multiplies T by 2^(3/2)≈2.83",
+ companies:['SpaceX','NASA'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
+
+{id:'orbt-fc-003',topic:'orbital_mechanics',subtopic:'elements',difficulty:'medium',type:'flashcard',
+ front:"Name and briefly describe the six classical orbital elements.",
+ back:"1. a — semi-major axis: orbit size and energy\n2. e — eccentricity: orbit shape (0=circle, <1=ellipse)\n3. i — inclination: tilt of orbital plane vs equator\n4. Ω — RAAN: right ascension of ascending node (orbit plane rotation)\n5. ω — argument of periapsis: orientation of ellipse in its plane\n6. ν or M — true or mean anomaly: spacecraft position on orbit\n\na,e define size+shape; i,Ω,ω orient in space; ν places craft on orbit.",
+ companies:['Lockheed Martin','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'orbt-tf-001',topic:'orbital_mechanics',subtopic:'elements',difficulty:'easy',type:'true_false',
+ statement:"A geostationary (GEO) satellite appears stationary relative to a point on Earth's equator.",
+ isTrue:true,
+ explanation:"TRUE. GEO satellites orbit the equatorial plane at the same angular rate as Earth's rotation (one revolution per sidereal day ≈ 86,164 s). This makes them appear fixed in the sky — ideal for communications. Conditions: circular orbit, equatorial (i=0°), altitude≈35,786 km, radius≈42,164 km.",
+ companies:['Lockheed Martin','Boeing'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
+
+{id:'orbt-tf-002',topic:'orbital_mechanics',subtopic:'maneuvers',difficulty:'medium',type:'true_false',
+ statement:"A bi-elliptic transfer always requires less total delta-V than a Hohmann transfer.",
+ isTrue:false,
+ explanation:"FALSE. Bi-elliptic is more efficient only when \\(r_2/r_1 > 11.94\\). For small orbit changes (e.g., LEO to LEO+100 km), the extra burn and intermediate apogee raise of a bi-elliptic transfer waste ΔV. For large changes (LEO to high Earth orbit), the indirect path saves ΔV via the Oberth effect.",
+ companies:['SpaceX','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'orbt-tf-003',topic:'orbital_mechanics',subtopic:'maneuvers',difficulty:'medium',type:'true_false',
+ statement:"The total delta-V for a Hohmann transfer from LEO (400 km) to GEO is approximately 3.9 km/s.",
+ isTrue:true,
+ explanation:"Using \\(r_1=6778\\) km, \\(r_2=42164\\) km, \\(\\mu=398600\\) km³/s²:\n$$\\Delta v_1 \\approx 2.46\\text{ km/s},\\quad \\Delta v_2 \\approx 1.47\\text{ km/s}$$\nTotal \\(\\Delta v_{total} \\approx 3.93\\) km/s. This is the standard reference figure for LEO-to-GEO mission design.",
+ companies:['SpaceX','NASA'],stages:['Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q3',xpReward:15},
+
+{id:'orbt-mt-001',topic:'orbital_mechanics',subtopic:'elements',difficulty:'medium',type:'match',
+ instruction:"Match each orbital element to what it describes:",
+ pairs:[
+  {leftId:'A',left:'Semi-major axis (a)',   rightId:'1',right:'Orbit size and total mechanical energy'},
+  {leftId:'B',left:'Eccentricity (e)',      rightId:'2',right:'Orbit shape: 0=circle, <1=ellipse, ≥1=open'},
+  {leftId:'C',left:'Inclination (i)',       rightId:'3',right:'Tilt of orbital plane relative to equatorial plane'},
+  {leftId:'D',left:'RAAN (Ω)',              rightId:'4',right:'Longitude where orbit crosses equator going north'}
+ ],
+ explanation:"The 6 classical elements uniquely specify a Keplerian orbit: a,e define size+shape; i,Ω,ω orient it in inertial space; ν (or M) places the spacecraft on the orbit. These are the fundamental coordinates of astrodynamics and appear in every trajectory design tool.",
+ companies:['Lockheed Martin','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:20},
+
+// ---- PROPULSION (13) ----
+{id:'prop-mc-001',topic:'propulsion',subtopic:'nozzles',difficulty:'easy',type:'multiple_choice',
+ question:"At the throat of a converging-diverging (de Laval) nozzle at design condition, the Mach number is:",
+ choices:[{id:'a',text:'0 (stagnant)',correct:false},{id:'b',text:'0.5',correct:false},{id:'c',text:'Exactly 1 (sonic)',correct:true},{id:'d',text:'Greater than 1 (supersonic)',correct:false}],
+ explanation:"The throat is the minimum area. For flow to accelerate from subsonic to supersonic, it must pass through M=1 at the throat. Area-Mach relation: $$\\frac{dA}{A} = \\frac{dV}{V}(M^2-1)$$ At M=1, \\(dA=0\\) (area extremum). Once past the throat supersonically, increasing area → increasing Mach.",
+ companies:['SpaceX','NASA'],stages:['Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
+
+{id:'prop-mc-002',topic:'propulsion',subtopic:'cycles',difficulty:'medium',type:'multiple_choice',
+ question:"In a staged combustion rocket engine cycle, compared to a gas-generator cycle:",
+ choices:[{id:'a',text:'Turbine exhaust is dumped overboard',correct:false},{id:'b',text:'Pre-burned propellant drives turbopumps then enters the main chamber — no exhaust wasted',correct:true},{id:'c',text:'Propellant is pressurized by inert gas only',correct:false},{id:'d',text:'There are no turbopumps',correct:false}],
+ explanation:"Gas-generator: turbine exhaust (~100 bar) dumped overboard — parasitic loss. Staged combustion: pre-burner exhaust enters main chamber — no propellant wasted. This enables higher chamber pressures: \\(I_{sp} \\propto \\sqrt{T_c/M_w}\\). SpaceX Raptor: ~300 bar (staged) vs Merlin: ~100 bar (gas-gen).",
+ companies:['SpaceX','Blue Origin'],stages:['Technical Interview','Onsite'],recentlyAsked:true,recentlyAskedAt:'2025-Q1',xpReward:15},
+
+{id:'prop-mc-003',topic:'propulsion',subtopic:'propellants',difficulty:'easy',type:'multiple_choice',
+ question:"LOX/LH2 achieves higher specific impulse than LOX/RP-1 primarily because:",
+ choices:[{id:'a',text:'Hydrogen combustion temperature is much higher',correct:false},{id:'b',text:'Hydrogen has much lower molecular weight, increasing exhaust velocity',correct:true},{id:'c',text:'LH2 is denser, allowing higher mass flow',correct:false},{id:'d',text:'LOX/LH2 has higher mixture ratio',correct:false}],
+ explanation:"Exhaust velocity: $$v_e \\propto \\sqrt{\\frac{T_c}{M_w}}$$ Hydrogen combustion products have \\(M_w\\approx10\\) vs RP-1 products \\(M_w\\approx23\\). LOX/LH2: \\(I_{sp}\\approx450\\) s vac; LOX/RP-1: \\(I_{sp}\\approx350\\) s vac. The \\(\\sqrt{T_c/M_w}\\) advantage of hydrogen outweighs its lower T_c.",
+ companies:['SpaceX','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'prop-mc-004',topic:'propulsion',subtopic:'airbreathing',difficulty:'medium',type:'multiple_choice',
+ question:"A high bypass ratio turbofan achieves better propulsive efficiency than a low-BPR engine by:",
+ choices:[{id:'a',text:'Accelerating more air to lower velocity — less kinetic energy wasted in exhaust',correct:true},{id:'b',text:'Operating at higher turbine inlet temperature',correct:false},{id:'c',text:'Eliminating the fan stage',correct:false},{id:'d',text:'Using afterburners',correct:false}],
+ explanation:"Propulsive efficiency: $$\\eta_p = \\frac{2}{1+V_e/V_0}$$ For fixed thrust, ejecting more mass at lower ΔV reduces wasted exhaust kinetic energy. Modern BPR: CFM LEAP≈11, GE9X≈10. High BPR → \\(\\eta_p>70\\%\\) vs ~30% for a turbojet.",
+ companies:['Boeing','GE Aerospace'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'prop-mc-005',topic:'propulsion',subtopic:'rocket_equation',difficulty:'medium',type:'multiple_choice',
+ question:"The Tsiolkovsky rocket equation shows the most critical parameter to maximize for high delta-V is:",
+ choices:[{id:'a',text:'Engine thrust level',correct:false},{id:'b',text:'Propellant mass fraction (mass ratio m₀/mf)',correct:true},{id:'c',text:'Engine nozzle length',correct:false},{id:'d',text:'Propellant temperature',correct:false}],
+ explanation:"$$\\Delta v = I_{sp} g_0 \\ln\\left(\\frac{m_0}{m_f}\\right)$$ ΔV scales as the LOGARITHM of mass ratio — the 'tyranny of the rocket equation.' To reach orbital ΔV (~9.4 km/s) with \\(I_{sp}=350\\) s: \\(m_0/m_f = e^{2.74}\\approx15.5\\), meaning 93.5% of initial mass must be propellant.",
+ companies:['SpaceX','Blue Origin','NASA'],stages:['Phone Screen','Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:15},
+
+{id:'prop-mc-006',topic:'propulsion',subtopic:'nozzles',difficulty:'medium',type:'multiple_choice',
+ question:"A rocket nozzle is overexpanded when:",
+ choices:[{id:'a',text:'Exit pressure pe < ambient pressure pa',correct:true},{id:'b',text:'Exit pressure pe > ambient pressure pa',correct:false},{id:'c',text:'Throat Mach number > 1',correct:false},{id:'d',text:'Chamber pressure is below design value',correct:false}],
+ explanation:"Nozzle regimes: pe>pa: underexpanded; pe=pa: perfectly expanded (maximum thrust); pe<pa: overexpanded — ambient pushes back on exhaust, reducing net thrust. Overexpansion can cause shock diamonds, flow separation, and destructive side loads. First-stage nozzles are designed near sea-level conditions; upper stages use large expansion ratios for vacuum.",
+ companies:['SpaceX','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'prop-fc-001',topic:'propulsion',subtopic:'rocket_equation',difficulty:'easy',type:'flashcard',
+ front:"Write the Tsiolkovsky rocket equation and explain each term physically.",
+ back:"$$\\Delta v = I_{sp} g_0 \\ln\\left(\\frac{m_0}{m_f}\\right) = v_e \\ln\\left(\\frac{m_0}{m_f}\\right)$$\n\n• Δv = achievable velocity change (m/s)\n• I_sp = specific impulse (s) — propellant efficiency\n• g₀ = 9.81 m/s² (standard gravity)\n• v_e = I_sp·g₀ = effective exhaust velocity (m/s)\n• m₀ = initial (wet) mass; m_f = final (dry) mass\n\nThe logarithm is the 'tyranny of the rocket equation': doubling mass ratio only adds one extra v_e.",
+ companies:['SpaceX','NASA','Blue Origin'],stages:['Phone Screen','Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
+
+{id:'prop-fc-002',topic:'propulsion',subtopic:'nozzles',difficulty:'medium',type:'flashcard',
+ front:"Write the complete rocket thrust equation and explain the momentum and pressure thrust terms.",
+ back:"$$F = \\dot{m} v_e + (p_e - p_a) A_e$$\n\n• \\(\\dot{m} v_e\\) = momentum thrust (dominant term)\n• \\((p_e - p_a) A_e\\) = pressure thrust (zero when perfectly expanded)\n• p_e = exit pressure; p_a = ambient; A_e = exit area\n\nVacuum thrust (p_a=0) > sea-level thrust. SpaceX Merlin 1D: SL=845 kN, Vac=934 kN.\n\nThrust coefficient: \\(F = C_F p_c A_t\\)",
+ companies:['SpaceX','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'prop-fc-003',topic:'propulsion',subtopic:'cycles',difficulty:'medium',type:'flashcard',
+ front:"Compare gas-generator, staged combustion, expander, and pressure-fed liquid rocket engine cycles.",
+ back:"Gas-generator: pre-burner drives turbine; exhaust dumped overboard. Low chamber pressure. (Merlin: ~100 bar)\n\nStaged combustion: pre-burner exhaust → main chamber. Higher pressure, higher Isp. (Raptor full-flow: ~300 bar)\n\nExpander: fuel heated in cooling jacket drives turbine. Very efficient; limited to low thrust. (RL-10: Isp≈465 s)\n\nPressure-fed: pressurized tanks push propellant directly. No turbopumps — simple and reliable, low Pc. (Apollo Service Module engine)",
+ companies:['SpaceX','Blue Origin','NASA'],stages:['Technical Interview','Onsite'],recentlyAsked:false,xpReward:15},
+
+{id:'prop-tf-001',topic:'propulsion',subtopic:'nozzles',difficulty:'medium',type:'true_false',
+ statement:"Higher combustion chamber pressure generally increases specific impulse for a given nozzle expansion ratio.",
+ isTrue:true,
+ explanation:"TRUE. Higher p_c allows a larger expansion ratio nozzle for the same exit/ambient pressure ratio, extracting more energy: $$I_{sp} \\propto \\left[1-\\left(\\frac{p_e}{p_c}\\right)^{(\\gamma-1)/\\gamma}\\right]^{1/2}$$ With larger p_c/p_e, the bracket increases and I_sp improves. This is why staged combustion engines achieve higher I_sp than gas-generator engines.",
+ companies:['SpaceX','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'prop-tf-002',topic:'propulsion',subtopic:'nozzles',difficulty:'easy',type:'true_false',
+ statement:"For the same rocket engine, vacuum thrust is higher than sea-level thrust.",
+ isTrue:true,
+ explanation:"TRUE. \\(F = \\dot{m}v_e + (p_e-p_a)A_e\\). In vacuum p_a=0: full pressure thrust \\(p_e A_e\\) is positive. At sea level, the \\(-p_a A_e\\) term reduces total thrust. SpaceX Merlin 1D: SL=845 kN, Vacuum=934 kN. Upper-stage nozzles are optimized for vacuum with large expansion ratios.",
+ companies:['SpaceX','NASA'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
+
+{id:'prop-tf-003',topic:'propulsion',subtopic:'cycles',difficulty:'easy',type:'true_false',
+ statement:"In a gas-generator rocket engine cycle, turbine exhaust is fed back into the main combustion chamber.",
+ isTrue:false,
+ explanation:"FALSE — that describes staged combustion. In a GAS-GENERATOR cycle, turbine exhaust is dumped overboard at low pressure (or injected into the nozzle at a low-energy point). This wasted exhaust limits chamber pressure to ~100 bar. In staged combustion (Raptor), turbine exhaust at ~170 bar enters the main chamber at ~300 bar.",
+ companies:['SpaceX'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'prop-mt-001',topic:'propulsion',subtopic:'propellants',difficulty:'medium',type:'match',
+ instruction:"Match each propellant combination to its approximate vacuum specific impulse:",
+ pairs:[
+  {leftId:'A',left:'LOX / LH2',    rightId:'1',right:'~450 s (Centaur, SLS upper stage)'},
+  {leftId:'B',left:'LOX / RP-1',   rightId:'2',right:'~350 s (Falcon 9 Merlin, Atlas)'},
+  {leftId:'C',left:'NTO / UDMH',   rightId:'3',right:'~315 s (hypergolic, storable)'},
+  {leftId:'D',left:'Solid propellant',rightId:'4',right:'~280 s (SRBs, simple and high thrust)'}
+ ],
+ explanation:"I_sp tradeoff: \\(I_{sp} \\propto \\sqrt{T_c/M_w}\\). LH2's low molecular weight wins on specific performance but loses on volumetric performance. Storable hypergolics sacrifice I_sp for reliability — no ignition system needed. Solids trade throttleability for simplicity.",
+ companies:['SpaceX','NASA','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:20},
+
+// ---- CONTROL SYSTEMS (13) ----
+{id:'ctrl-mc-001',topic:'control_systems',subtopic:'PID',difficulty:'easy',type:'multiple_choice',
+ question:"In a PID controller, which component is primarily responsible for eliminating steady-state error?",
+ choices:[{id:'a',text:'Proportional (P)',correct:false},{id:'b',text:'Integral (I)',correct:true},{id:'c',text:'Derivative (D)',correct:false},{id:'d',text:'All three equally',correct:false}],
+ explanation:"The integral term $$C_I(s) = \\frac{K_i}{s}$$ includes a pure integrator (pole at origin). By the Final Value Theorem and internal model principle, an integrator in the loop forces zero steady-state error for step inputs. P only reduces (not eliminates) error; D has no effect on steady-state values.",
+ companies:['SpaceX','Raytheon'],stages:['Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
+
+{id:'ctrl-mc-002',topic:'control_systems',subtopic:'stability',difficulty:'easy',type:'multiple_choice',
+ question:"Phase margin is measured on the Bode plot at the:",
+ choices:[{id:'a',text:'Gain crossover frequency (where |G(jω)| = 0 dB)',correct:true},{id:'b',text:'Phase crossover frequency (where ∠G(jω) = −180°)',correct:false},{id:'c',text:'Natural frequency ωn',correct:false},{id:'d',text:'Bandwidth frequency (−3 dB)',correct:false}],
+ explanation:"Phase margin: $$PM = 180° + \\angle G(j\\omega_{gc})$$ where \\(\\omega_{gc}\\) is the gain crossover (|G|=0 dB). PM>0° means the loop hasn't reached −180° phase at crossover — stable. Aerospace systems typically require PM≥30°–45°. Gain margin is measured at the phase crossover frequency.",
+ companies:['SpaceX','Raytheon','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'ctrl-mc-003',topic:'control_systems',subtopic:'compensators',difficulty:'medium',type:'multiple_choice',
+ question:"A lead compensator C(s) = (s+z)/(s+p) with z < p is used primarily to:",
+ choices:[{id:'a',text:'Add positive phase lead near gain crossover, improving phase margin',correct:true},{id:'b',text:'Eliminate steady-state error by adding an integrator',correct:false},{id:'c',text:'Reduce steady-state error without affecting phase',correct:false},{id:'d',text:'Increase DC gain',correct:false}],
+ explanation:"Lead compensator: $$C(s) = K_c\\frac{s+z}{s+p},\\ z<p$$ Maximum phase lead: $$\\phi_{max} = \\arcsin\\frac{p-z}{p+z}$$ occurs at \\(\\omega_{max}=\\sqrt{zp}\\). Placing \\(\\omega_{max}\\) at the new gain crossover increases PM, reduces overshoot, and improves stability margins.",
+ companies:['SpaceX','Boeing','Raytheon'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'ctrl-mc-004',topic:'control_systems',subtopic:'compensators',difficulty:'medium',type:'multiple_choice',
+ question:"A spacecraft attitude control system has plant G(s) = 1/s² (rigid body rotation). What compensator is most needed to stabilize it?",
+ choices:[{id:'a',text:'Integral compensator (adds another integrator)',correct:false},{id:'b',text:'Lead compensator (adds phase lead to overcome −180° from double integrator)',correct:true},{id:'c',text:'Lag compensator (increases DC gain)',correct:false},{id:'d',text:'No compensator needed — it is naturally stable',correct:false}],
+ explanation:"Two integrators contribute −180° phase at ALL frequencies. With pure gain, loop phase = −180° everywhere — neutral stability at best. A lead compensator adds up to +90° phase lead near crossover, creating positive PM. Classic PD attitude controller: $$C(s) = K_p + K_d s = K_d\\left(s + \\frac{K_p}{K_d}\\right)$$",
+ companies:['SpaceX','NASA'],stages:['Technical Interview','Onsite'],recentlyAsked:true,recentlyAskedAt:'2024-Q3',xpReward:15},
+
+{id:'ctrl-mc-005',topic:'control_systems',subtopic:'dynamics',difficulty:'easy',type:'multiple_choice',
+ question:"A second-order system ωn²/(s² + 2ζωns + ωn²) exhibits underdamped oscillatory behavior when:",
+ choices:[{id:'a',text:'ζ = 0',correct:false},{id:'b',text:'0 < ζ < 1',correct:true},{id:'c',text:'ζ = 1',correct:false},{id:'d',text:'ζ > 1',correct:false}],
+ explanation:"Damping ratio ζ: ζ=0 → undamped (pure oscillation); 0<ζ<1 → underdamped (decaying oscillation with overshoot); ζ=1 → critically damped (fastest non-oscillatory); ζ>1 → overdamped. Percent overshoot: $$PO = 100\\exp\\left(-\\frac{\\pi\\zeta}{\\sqrt{1-\\zeta^2}}\\right)$$",
+ companies:['SpaceX','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'ctrl-mc-006',topic:'control_systems',subtopic:'dynamics',difficulty:'easy',type:'multiple_choice',
+ question:"A transfer function with a pole at the origin (1/s term) contributes what phase to the Bode plot?",
+ choices:[{id:'a',text:'0° at all frequencies',correct:false},{id:'b',text:'−90° at all frequencies',correct:true},{id:'c',text:'+90° at all frequencies',correct:false},{id:'d',text:'−180° at all frequencies',correct:false}],
+ explanation:"Pole at s=0: $$G(j\\omega) = \\frac{1}{j\\omega} = \\frac{-j}{\\omega}$$ Phase = ∠(−j) = −90°, constant for all ω>0. Two poles at origin (1/s²) contribute −180°, which is why a double-integrator plant needs a lead compensator to achieve positive phase margin.",
+ companies:['SpaceX','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'ctrl-fc-001',topic:'control_systems',subtopic:'PID',difficulty:'easy',type:'flashcard',
+ front:"Write the PID transfer function and describe the primary effect of each term.",
+ back:"$$C(s) = K_p + \\frac{K_i}{s} + K_d s$$\n\n• Proportional (Kp): reduces rise time; causes steady-state error if used alone\n• Integral (Ki/s): eliminates steady-state error (adds −90° phase; risk of wind-up)\n• Derivative (Kd·s): reduces overshoot by anticipating errors; amplifies high-freq noise\n\nMnemonic: P = present error, I = accumulated past error, D = predicted future error",
+ companies:['SpaceX','Raytheon','Boeing'],stages:['Phone Screen','Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
+
+{id:'ctrl-fc-002',topic:'control_systems',subtopic:'stability',difficulty:'medium',type:'flashcard',
+ front:"Define gain margin and phase margin. What values are considered adequate for aerospace systems?",
+ back:"Phase margin: $$PM = 180° + \\angle G(j\\omega_{gc})$$ at gain crossover — how much more phase lag before instability.\n\nGain margin: $$GM = -20\\log|G(j\\omega_{pc})|\\text{ dB}$$ at phase crossover — how much more gain before instability.\n\nAerospace requirements:\n• PM ≥ 30°–45°\n• GM ≥ 6 dB\n• PM < 10° or GM < 2 dB is unacceptable",
+ companies:['SpaceX','Raytheon','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'ctrl-fc-003',topic:'control_systems',subtopic:'dynamics',difficulty:'medium',type:'flashcard',
+ front:"For G(s) = ωn²/(s²+2ζωns+ωn²), relate ζ and ωn to key time-domain specs.",
+ back:"• Rise time: \\(t_r \\approx 1.8/\\omega_n\\)\n• Peak time: \\(t_p = \\pi/\\omega_d\\) where \\(\\omega_d = \\omega_n\\sqrt{1-\\zeta^2}\\)\n• Percent overshoot: $$PO = 100e^{-\\pi\\zeta/\\sqrt{1-\\zeta^2}}$$\n• Settling time (2%): \\(t_s \\approx 4/(\\zeta\\omega_n)\\)\n• Higher ωn → faster response; higher ζ → less overshoot\n• Typical flight control target: ζ≈0.5–0.7",
+ companies:['SpaceX','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'ctrl-tf-001',topic:'control_systems',subtopic:'PID',difficulty:'easy',type:'true_false',
+ statement:"Adding integral action to a proportional controller eliminates steady-state error for a step input.",
+ isTrue:true,
+ explanation:"TRUE. The integral term Ki/s adds a pole at the origin to the open-loop transfer function. By the internal model principle, this forces zero steady-state error for constant (step) references: $$e(\\infty) = \\lim_{s\\to0} \\frac{s}{1+G(s)C(s)} \\cdot \\frac{1}{s} = 0$$ when G(s)C(s) contains 1/s.",
+ companies:['SpaceX','Raytheon'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
+
+{id:'ctrl-tf-002',topic:'control_systems',subtopic:'PID',difficulty:'easy',type:'true_false',
+ statement:"Derivative control in a PID controller amplifies high-frequency sensor noise.",
+ isTrue:true,
+ explanation:"TRUE. The derivative transfer function \\(C_D(s) = K_d s\\) has magnitude that grows linearly with frequency. High-freq noise gets multiplied by \\(K_d\\cdot\\omega\\). Practical solution — filtered derivative: $$C_D(s) = \\frac{K_d s}{1+(K_d/N)s}$$ where N≈5–20 limits high-freq gain.",
+ companies:['SpaceX','Raytheon'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
+
+{id:'ctrl-tf-003',topic:'control_systems',subtopic:'stability',difficulty:'easy',type:'true_false',
+ statement:"Increasing the closed-loop bandwidth of a control system generally results in a faster transient response.",
+ isTrue:true,
+ explanation:"TRUE. Closed-loop bandwidth \\(\\omega_{BW}\\) = frequency where magnitude drops to −3 dB. Higher bandwidth → system responds to higher-frequency inputs. Rise time: \\(t_r \\approx 1.8/\\omega_{BW}\\). Tradeoff: higher bandwidth increases noise sensitivity and may excite flexible structural modes in aerospace vehicles.",
+ companies:['SpaceX','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'ctrl-mt-001',topic:'control_systems',subtopic:'PID',difficulty:'medium',type:'match',
+ instruction:"Match each PID component to its primary effect on closed-loop system response:",
+ pairs:[
+  {leftId:'A',left:'Proportional (P)', rightId:'1',right:'Reduces rise time; leaves residual steady-state error'},
+  {leftId:'B',left:'Integral (I)',      rightId:'2',right:'Eliminates steady-state error; can cause wind-up'},
+  {leftId:'C',left:'Derivative (D)',   rightId:'3',right:'Reduces overshoot and settling time; amplifies noise'},
+  {leftId:'D',left:'Phase margin',     rightId:'4',right:'Measured at gain crossover; ≥30° required for stability'}
+ ],
+ explanation:"PID tuning: Ziegler-Nichols uses ultimate gain \\(K_u\\) and period \\(T_u\\) at oscillation onset. Modern aerospace controllers use model-based design (loop-shaping, LQR/LQG, H-infinity) for more precise margin control.",
+ companies:['SpaceX','Raytheon','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:20},
+
+// ---- SYSTEMS ENGINEERING (10) ----
+{id:'sysn-mc-001',topic:'systems_engineering',subtopic:'V_model',difficulty:'medium',type:'multiple_choice',
+ question:"In the systems engineering V-model, System Integration Testing (SIT) verifies which earlier design phase?",
+ choices:[{id:'a',text:'Concept of Operations (ConOps)',correct:false},{id:'b',text:'System Requirements Review (SRR)',correct:false},{id:'c',text:'Preliminary Design Review (PDR) / System Architecture',correct:true},{id:'d',text:'Component detailed design',correct:false}],
+ explanation:"V-model mapping: ConOps ↔ System Qualification Test; SRR ↔ System Acceptance Test; PDR (architecture) ↔ System Integration Testing; CDR (subsystem detail) ↔ Subsystem Integration Test; Component Design ↔ Unit Test. SIT verifies that subsystems work together as the architecture specified — checking interface requirements.",
+ companies:['Lockheed Martin','NASA','Raytheon'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'sysn-mc-002',topic:'systems_engineering',subtopic:'TRL',difficulty:'easy',type:'multiple_choice',
+ question:"According to NASA's Technology Readiness Level scale, TRL 6 is defined as:",
+ choices:[{id:'a',text:'Basic principles observed',correct:false},{id:'b',text:'System/subsystem prototype demonstrated in a relevant environment',correct:true},{id:'c',text:'Actual mission operations proven',correct:false},{id:'d',text:'Technology concept formulated',correct:false}],
+ explanation:"TRL milestones: TRL 1=principles; TRL 3=proof of concept; TRL 4=lab validation; TRL 5=relevant env validation; TRL 6=system prototype in relevant environment; TRL 7=operational env prototype; TRL 8=system qualified; TRL 9=mission proven. TRL 6 is often the threshold for major program decisions (Phase C/D entry).",
+ companies:['NASA','Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'sysn-mc-003',topic:'systems_engineering',subtopic:'FMEA',difficulty:'easy',type:'multiple_choice',
+ question:"In an FMEA, the Risk Priority Number (RPN) is calculated as:",
+ choices:[{id:'a',text:'Severity + Occurrence + Detectability',correct:false},{id:'b',text:'Severity × Occurrence × Detectability',correct:true},{id:'c',text:'Severity × Occurrence only',correct:false},{id:'d',text:'Failure rate × Consequence',correct:false}],
+ explanation:"$$RPN = S \\times O \\times D$$ where each is rated 1–10. Severity (S): how bad if failure occurs; Occurrence (O): how often; Detectability (D): how difficult to detect before reaching customer. High RPN → highest priority for corrective action. FMEA is bottom-up inductive analysis.",
+ companies:['Raytheon','Northrop Grumman','Boeing'],stages:['Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
+
+{id:'sysn-mc-004',topic:'systems_engineering',subtopic:'requirements',difficulty:'medium',type:'multiple_choice',
+ question:"The key distinction between verification and validation in systems engineering is:",
+ choices:[{id:'a',text:"Verification = 'built it right' (vs requirements); Validation = 'built the right thing' (vs user needs)",correct:true},{id:'b',text:'Verification is for software; validation is for hardware',correct:false},{id:'c',text:'Verification happens before testing; validation happens after',correct:false},{id:'d',text:'They are synonymous in aerospace contexts',correct:false}],
+ explanation:"Verification: does the system meet stated requirements? (Test, Analysis, Inspection, Demonstration). Validation: does it satisfy the user's operational need? A system can pass all verification tests yet fail validation if requirements were incomplete or incorrect — this is the 'requirements gap' problem.",
+ companies:['Lockheed Martin','NASA','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'sysn-fc-001',topic:'systems_engineering',subtopic:'FMEA',difficulty:'easy',type:'flashcard',
+ front:"What is FMEA/FMECA? Define the acronym, explain the process, and state the RPN formula.",
+ back:"FMEA = Failure Modes and Effects Analysis\nBottom-up systematic method:\n1. List all components\n2. Identify failure modes (how each can fail)\n3. Determine effects on system\n4. Assess RPN = S × O × D (each 1-10)\n5. Prioritize corrective actions\n\nFMECA = FMEA + Criticality Analysis:\n$$C = \\beta \\cdot \\alpha \\cdot \\lambda \\cdot t$$\n• β = P(failure causes loss), α = fraction of failure rate from mode, λ = failure rate, t = time",
+ companies:['Raytheon','NASA','Northrop Grumman'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'sysn-fc-002',topic:'systems_engineering',subtopic:'V_model',difficulty:'medium',type:'flashcard',
+ front:"Name the 5 left-side phases of the V-model and their right-side verification counterparts.",
+ back:"Left side (design) → Right side (verification):\n1. ConOps → System Qualification Testing\n2. System Requirements (SRR) → System Acceptance Testing\n3. Preliminary Design (PDR) → System Integration Testing (SIT)\n4. Critical Design (CDR) → Subsystem Integration Testing\n5. Component/Unit Design → Unit Testing\n\nKey principle: each left-side phase defines test criteria that the right-side phase must demonstrate. Requirements flow down; test evidence flows up.",
+ companies:['Lockheed Martin','NASA','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'sysn-fc-003',topic:'systems_engineering',subtopic:'requirements',difficulty:'medium',type:'flashcard',
+ front:"What makes a good (well-formed) system requirement? Use the acronym SMART.",
+ back:"SMART requirements:\n• Specific: unambiguous, testable — no 'shall strive to' or 'as much as possible'\n• Measurable: quantifiable criteria (e.g., 'shall maintain altitude within ±10 m')\n• Achievable: technically feasible within constraints\n• Relevant: traces to a higher-level need or ConOps\n• Traceable: uniquely numbered, linked up to needs and down to design\n\nAlso: each requirement states ONE thing; no gold-plating; requirements state WHAT, not HOW.",
+ companies:['Lockheed Martin','NASA','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'sysn-tf-001',topic:'systems_engineering',subtopic:'requirements',difficulty:'medium',type:'true_false',
+ statement:"A system that fully satisfies all of its stated requirements is guaranteed to meet the customer's operational need.",
+ isTrue:false,
+ explanation:"FALSE — the classic 'requirements gap' problem. Requirements can be: incomplete (missing scenarios), ambiguous (interpreted differently), incorrect (wrong threshold values), or inconsistent (conflicting). ConOps reviews, prototyping, and user involvement exist to narrow the gap. Validation tests against user needs; verification tests against requirements.",
+ companies:['Lockheed Martin','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'sysn-tf-002',topic:'systems_engineering',subtopic:'FMEA',difficulty:'easy',type:'true_false',
+ statement:"FMEA is a bottom-up inductive analysis technique.",
+ isTrue:true,
+ explanation:"TRUE. FMEA starts at the component level and asks: 'what can fail here, what are the effects on the system?' This bottom-up inductive approach differs from Fault Tree Analysis (FTA), which is a TOP-DOWN deductive approach starting with an undesired event and finding root causes. Both are complementary and required for complete safety analysis.",
+ companies:['Raytheon','Northrop Grumman','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'sysn-mt-001',topic:'systems_engineering',subtopic:'verification',difficulty:'medium',type:'match',
+ instruction:"Match each verification method to its definition:",
+ pairs:[
+  {leftId:'A',left:'Test',         rightId:'1',right:'Physical execution with quantitative measurement of results'},
+  {leftId:'B',left:'Analysis',     rightId:'2',right:'Mathematical, simulation, or model-based proof'},
+  {leftId:'C',left:'Inspection',   rightId:'3',right:'Visual or dimensional examination of the product'},
+  {leftId:'D',left:'Demonstration',rightId:'4',right:'Functional operation showing performance without detailed measurement'}
+ ],
+ explanation:"Verification method selection: Test is most rigorous but expensive; Analysis verifies what cannot be tested (e.g., nuclear blast simulation); Inspection verifies as-built dimensions, materials, markings; Demonstration shows the system works. Requirements with quantitative thresholds must use Test or Analysis — Demonstration or Inspection cannot verify numerical bounds.",
+ companies:['Lockheed Martin','NASA','Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:20},
+
+// ---- FLIGHT MECHANICS (10) ----
+{id:'fltm-mc-001',topic:'flight_mechanics',subtopic:'lateral',difficulty:'medium',type:'multiple_choice',
+ question:"The Dutch roll mode in aircraft dynamics is primarily characterized as:",
+ choices:[{id:'a',text:'A pure yaw oscillation at constant roll angle',correct:false},{id:'b',text:'A slow exchange between kinetic and potential energy',correct:false},{id:'c',text:'A coupled oscillation of yaw, roll, and sideslip',correct:true},{id:'d',text:'A fast pitch/angle-of-attack oscillation',correct:false}],
+ explanation:"Dutch roll is a lightly-damped oscillation coupling yaw ψ, roll φ, and sideslip β. Period typically 3–10 s. \\(\\zeta_{DR} < 0.08\\) is unacceptable (FAR 25). Yaw dampers increase ζ on swept-wing jets. The mode is most evident in swept-wing aircraft because sweep increases \\(C_{n\\beta}\\) relative to \\(C_{l\\beta}\\).",
+ companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'fltm-mc-002',topic:'flight_mechanics',subtopic:'longitudinal',difficulty:'medium',type:'multiple_choice',
+ question:"The phugoid mode of an aircraft is characterized by:",
+ choices:[{id:'a',text:'Fast, well-damped pitch oscillation',correct:false},{id:'b',text:'Slow, lightly-damped speed/altitude oscillation at nearly constant angle of attack',correct:true},{id:'c',text:'Coupled yaw and roll oscillation',correct:false},{id:'d',text:'Lateral divergence in bank angle',correct:false}],
+ explanation:"Phugoid (Lanchester): exchange between kinetic and potential energy; α≈const. Period: $$T_{phugoid} \\approx \\frac{\\pi V_0\\sqrt{2}}{g}$$ At 150 m/s: T≈100 s. \\(\\zeta_{phugoid}\\approx0.05\\mbox{-}0.1\\) — very lightly damped but very slow. Altitude varies ±hundreds of feet over several minutes.",
+ companies:['Boeing','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'fltm-mc-003',topic:'flight_mechanics',subtopic:'longitudinal',difficulty:'medium',type:'multiple_choice',
+ question:"An aircraft has positive static longitudinal stability if, when disturbed to higher α, it generates a nose-down pitching moment. This corresponds to:",
+ choices:[{id:'a',text:'Cmα < 0',correct:true},{id:'b',text:'Cmα > 0',correct:false},{id:'c',text:'Cmq < 0',correct:false},{id:'d',text:'CLα > 0',correct:false}],
+ explanation:"Static longitudinal stability: $$C_{m_\\alpha} = \\frac{\\partial C_m}{\\partial\\alpha} < 0$$ A +α perturbation must generate negative (nose-down) ΔCm → aircraft returns to trim. Physically: \\(C_{m_\\alpha} \\propto (x_{cg}-x_{np})\\), so cg must be AHEAD of the neutral point. Static margin: \\(SM = x_{np}-x_{cg} > 0\\).",
+ companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'fltm-mc-004',topic:'flight_mechanics',subtopic:'longitudinal',difficulty:'medium',type:'multiple_choice',
+ question:"The short period mode of an aircraft involves:",
+ choices:[{id:'a',text:'Fast, well-damped oscillation in angle of attack and pitch rate at nearly constant airspeed',correct:true},{id:'b',text:'Slow, lightly-damped speed and altitude oscillation',correct:false},{id:'c',text:'Lateral divergence in bank angle',correct:false},{id:'d',text:'Coupled yaw-roll oscillation',correct:false}],
+ explanation:"Short period: α and q oscillate while V≈const. Period typically 1–5 s. Well-damped: \\(\\zeta_{sp}\\approx0.3\\mbox{-}1.5\\). This is the dominant handling quality mode — pilots are most sensitive to it. Flying qualities specs (MIL-F-8785C) define Level 1/2/3 handling based on \\(\\omega_{n,sp}\\) and \\(\\zeta_{sp}\\).",
+ companies:['Boeing','Lockheed Martin','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'fltm-fc-001',topic:'flight_mechanics',subtopic:'longitudinal',difficulty:'medium',type:'flashcard',
+ front:"Define static longitudinal stability and state the condition on Cmα.",
+ back:"Static longitudinal stability: aircraft returns to trimmed angle of attack after a pitch disturbance without control input.\n\nStability condition: $$C_{m_\\alpha} = \\frac{\\partial C_m}{\\partial\\alpha} < 0$$\n\nPhysical requirement: cg must be AHEAD of the neutral point (np).\nStatic margin: $$SM = \\frac{x_{np}-x_{cg}}{\\bar{c}} > 0$$\n\nIf cg behind np (SM<0): statically unstable → needs active FBW (F-16, B-2, Eurofighter).",
+ companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'fltm-fc-002',topic:'flight_mechanics',subtopic:'stability_modes',difficulty:'medium',type:'flashcard',
+ front:"Name and briefly characterize the four main aircraft stability modes.",
+ back:"Longitudinal:\n1. Phugoid: T≈100s, lightly damped (ζ≈0.05-0.1), speed/altitude oscillation, α≈const\n2. Short period: T≈1-5s, well-damped (ζ≈0.3-1.5), angle-of-attack/pitch-rate oscillation\n\nLateral-directional:\n3. Dutch roll: oscillatory yaw-roll-sideslip, lightly damped, requires yaw damper\n4. Spiral mode: non-oscillatory, slow bank angle divergence or convergence\n\nPlus: roll subsidence — non-oscillatory rapid roll damping after lateral disturbance.",
+ companies:['Boeing','Lockheed Martin','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'fltm-fc-003',topic:'flight_mechanics',subtopic:'performance',difficulty:'medium',type:'flashcard',
+ front:"Write the Breguet range equation for a jet aircraft and explain the design tradeoffs.",
+ back:"$$R = \\frac{V}{c_T}\\frac{L}{D}\\ln\\frac{W_i}{W_f}$$\nor: $$R = \\frac{a M}{c_T}\\frac{L}{D}\\ln\\frac{W_i}{W_f}$$\n\n• c_T = thrust-specific fuel consumption (TSFC) → lower is better\n• L/D = lift-to-drag ratio → maximize (high AR wings, clean aerodynamics)\n• W_i/W_f = fuel weight fraction → more fuel extends range (diminishing returns)\n\nMaximum jet range occurs at the speed that maximizes V·(L/D).",
+ companies:['Boeing','GE Aerospace','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'fltm-tf-001',topic:'flight_mechanics',subtopic:'longitudinal',difficulty:'easy',type:'true_false',
+ statement:"The phugoid mode is typically lightly damped with a damping ratio around 0.05 to 0.1.",
+ isTrue:true,
+ explanation:"TRUE. Phugoid damping comes primarily from aerodynamic drag: $$\\zeta_{phugoid} \\approx \\frac{1}{\\sqrt{2}}\\frac{C_D}{C_L} = \\frac{1}{\\sqrt{2}(L/D)}$$ At typical cruise L/D≈15–20: ζ≈0.035–0.05. Very lightly damped but very slow (T≈100s). Pilots naturally damp it with throttle. MIL-F-8785C requires ζ>0 (stable) for Level 1 handling.",
+ companies:['Boeing','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:10},
+
+{id:'fltm-tf-002',topic:'flight_mechanics',subtopic:'performance',difficulty:'medium',type:'true_false',
+ statement:"Maximum rate of climb for a jet aircraft occurs at the minimum drag speed VMD.",
+ isTrue:false,
+ explanation:"FALSE. Rate of climb: $$ROC = \\frac{(T-D)V}{W}$$ Maximum ROC requires maximum excess POWER (T−D)·V, not minimum drag alone. For a jet aircraft (constant thrust with speed), maximum excess power occurs at approximately \\(V_{MD}\\cdot2^{1/4}\\approx 1.19V_{MD}\\) (above minimum drag speed). For propeller aircraft (constant power), maximum ROC occurs near minimum power speed ≈ 0.76 V_MD.",
+ companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
+
+{id:'fltm-mt-001',topic:'flight_mechanics',subtopic:'stability_modes',difficulty:'medium',type:'match',
+ instruction:"Match each aircraft stability mode to its key characteristic:",
+ pairs:[
+  {leftId:'A',left:'Phugoid',      rightId:'1',right:'Slow (T≈100s) lightly-damped speed/altitude oscillation'},
+  {leftId:'B',left:'Short period', rightId:'2',right:'Fast (T≈1-5s) well-damped pitch/AoA oscillation'},
+  {leftId:'C',left:'Dutch roll',   rightId:'3',right:'Oscillatory yaw-roll coupling; requires yaw damper'},
+  {leftId:'D',left:'Spiral mode',  rightId:'4',right:'Slow non-oscillatory bank angle divergence'}
+ ],
+ explanation:"These modes come from linearized small-perturbation equations of motion. Longitudinal modes (phugoid + short period) decouple from lateral-directional modes (Dutch roll + spiral + roll subsidence) for symmetric flight. Flying quality specs (MIL-F-8785C) define acceptable ζ and ωn bounds for each mode.",
+ companies:['Boeing','Lockheed Martin','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:20},
+];
+// === PROGRESS STATE ===
+const STORE_KEY='aeroprepProgress';
+const DEFAULT_PROGRESS=()=>({
+  version:2,xp:0,level:1,streak:0,longestStreak:0,lastStudyDate:null,
+  totalSessions:0,totalAnswered:0,totalCorrect:0,wrongStreak:0,
+  hardCorrect:0,speedSession:{count:0,start:0},
+  topics:Object.fromEntries(Object.keys(TOPICS).map(k=>[k,{unlocked:TOPICS[k].unlockAt<=1,xp:0,answered:0,correct:0,sessions:0,lastStudied:null}])),
+  questions:{},companies:[],achievements:[],settings:{animations:true,dailyGoal:10},
+});
+let P=DEFAULT_PROGRESS();
+function loadP(){try{const s=localStorage.getItem(STORE_KEY);if(s)P={...DEFAULT_PROGRESS(),...JSON.parse(s)};}catch(e){}}
+function saveP(){try{localStorage.setItem(STORE_KEY,JSON.stringify(P));}catch(e){}}
+function getQ(id){return P.questions[id]||(P.questions[id]={timesAnswered:0,timesCorrect:0,masteryLevel:0,lastAnswered:null}),P.questions[id];}
+
+// === GAMIFICATION ===
+function getLevel(xp){let l=1;for(let i=1;i<LEVEL_THRESHOLDS.length;i++){if(xp>=LEVEL_THRESHOLDS[i])l=i+1;}return l;}
+function xpForLevel(l){return LEVEL_THRESHOLDS[Math.min(l-1,LEVEL_THRESHOLDS.length-1)]||0;}
+function xpForNext(l){return LEVEL_THRESHOLDS[Math.min(l,LEVEL_THRESHOLDS.length-1)]||LEVEL_THRESHOLDS[LEVEL_THRESHOLDS.length-1];}
+function streakMultiplier(){const s=P.streak;if(s>=30)return 2.0;if(s>=14)return 1.5;if(s>=7)return 1.25;if(s>=3)return 1.1;return 1.0;}
+function awardXP(base,source){
+  const mult=streakMultiplier();
+  const earned=Math.round(base*mult);
+  const prevLevel=P.level;
+  P.xp+=earned;
+  P.level=getLevel(P.xp);
+  if(P.level>prevLevel)showLevelUp(P.level);
+  showXPToast(`+${earned} XP`+(mult>1?` (${mult}x)`:''));
+  updateHeader();
+  return earned;
+}
+function updateStreak(){
+  const today=new Date().toISOString().slice(0,10);
+  if(P.lastStudyDate===today)return;
+  const yesterday=new Date(Date.now()-86400000).toISOString().slice(0,10);
+  if(P.lastStudyDate===yesterday){P.streak++;}else{P.streak=1;}
+  P.longestStreak=Math.max(P.longestStreak,P.streak);
+  P.lastStudyDate=today;
+  checkAchievements();
+}
+function unlockTopics(){
+  Object.values(TOPICS).forEach(t=>{if(!P.topics[t.id].unlocked&&P.level>=t.unlockAt){P.topics[t.id].unlocked=true;}});
+}
+function checkAchievements(){
+  const earn=id=>{if(!P.achievements.includes(id)){P.achievements.push(id);const a=ACHIEVEMENTS.find(x=>x.id===id);if(a)showAchToast(a);}};
+  if(P.totalAnswered>=1)earn('first_q');
+  if(P.totalSessions>=1)earn('first_sess');
+  if(P.streak>=3)earn('streak_3');
+  if(P.streak>=7)earn('streak_7');
+  if(P.streak>=30)earn('streak_30');
+  if(P.hardCorrect>=50)earn('hard_50');
+  if(P.totalAnswered>=100)earn('q100');
+  if(P.totalAnswered>=500)earn('q500');
+  if(Object.keys(COMPANIES).every(c=>P.companies.includes(c)))earn('all_cos');
+  if(Object.keys(TOPICS).every(k=>P.topics[k].sessions>0))earn('all_topics');
+  const hour=new Date().getHours();
+  if(hour>=0&&hour<4)earn('midnight');
+}
+
+// === SESSION STATE ===
+let sess=null;
+function startSession(topicId,mode){
+  updateStreak();
+  const pool=QUESTIONS.filter(q=>q.topic===topicId);
+  const weighted=[];
+  pool.forEach(q=>{
+    const qd=getQ(q.id);
+    const w=[4,3,2,1][Math.min(qd.masteryLevel,3)];
+    for(let i=0;i<w;i++)weighted.push(q);
+  });
+  shuffle(weighted);
+  const seen=new Set();
+  const qs=[];
+  for(const q of weighted){if(!seen.has(q.id)&&qs.length<15){seen.add(q.id);qs.push(q);}}
+  sess={topicId,mode,questions:qs,idx:0,correct:0,wrong:0,xpEarned:0,startTime:Date.now(),
+        matchState:null,fcFlipped:false};
+  P.topics[topicId].sessions++;
+  navigate('#study');
+}
+function sessQ(){return sess?sess.questions[sess.idx]:null;}
+function onAnswer(isCorrect,xpBase){
+  const q=sessQ();
+  if(!q)return;
+  const qd=getQ(q.id);
+  qd.timesAnswered++;
+  qd.lastAnswered=new Date().toISOString().slice(0,10);
+  P.totalAnswered++;
+  P.topics[sess.topicId].answered++;
+  if(isCorrect){
+    qd.timesCorrect++;
+    qd.masteryLevel=Math.min(3,qd.masteryLevel+1);
+    sess.correct++;
+    P.totalCorrect++;
+    P.topics[sess.topicId].correct++;
+    if(q.difficulty==='hard')P.hardCorrect++;
+    P.wrongStreak=0;
+    const earned=awardXP(xpBase||q.xpReward||10,'answer');
+    sess.xpEarned+=earned;
+  }else{
+    qd.masteryLevel=Math.max(0,qd.masteryLevel-1);
+    sess.wrong++;
+    P.wrongStreak++;
+    if(P.wrongStreak>=3){P.wrongStreak=0;}
+  }
+  checkAchievements();
+  saveP();
+}
+function nextQuestion(){
+  sess.idx++;
+  if(sess.idx>=sess.questions.length){endSession();return;}
+  sess.fcFlipped=false;
+  sess.matchState=null;
+  renderSession();
+}
+function endSession(){
+  const pct=sess.questions.length>0?Math.round(100*sess.correct/sess.questions.length):0;
+  P.totalSessions++;
+  P.topics[sess.topicId].lastStudied=new Date().toISOString().slice(0,10);
+  if(sess.correct===sess.questions.length&&sess.questions.length>=10)checkAchievements();
+  const bonus=sess.correct===sess.questions.length&&sess.questions.length>=5?25:20;
+  awardXP(bonus,'session');
+  sess.xpEarned+=bonus;
+  unlockTopics();
+  saveP();
+  renderComplete(pct);
+}
+
+// === ROUTER ===
+let currentView='home';
+function navigate(hash){window.location.hash=hash;}
+function router(){
+  const h=window.location.hash||'#home';
+  currentView=h;
+  renderNav(h);
+  if(h==='#home')renderHome();
+  else if(h==='#topics')renderTopics();
+  else if(h.startsWith('#topic/'))renderTopicDetail(h.replace('#topic/',''));
+  else if(h==='#study')renderSession();
+  else if(h==='#companies')renderCompanies();
+  else if(h==='#achievements')renderAchievements();
+  else if(h==='#profile')renderProfile();
+  else renderHome();
+  renderMath(document.getElementById('app-content'));
+}
+window.addEventListener('hashchange',router);
+
+// === VIEWS ===
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+function el(id){return document.getElementById(id);}
+function set(id,html){const e=el(id);if(e)e.innerHTML=html;}
+
+function renderHome(){
+  const topicCards=Object.values(TOPICS).map(t=>{
+    const td=P.topics[t.id];
+    const pct=td.answered>0?Math.min(100,Math.round(100*td.correct/td.answered)):0;
+    const locked=!td.unlocked;
+    return `<div class="topic-card${locked?' locked':''}" ${locked?'':`onclick="navigate('#topic/${t.id}')"`}>
+      <div class="tc-icon">${t.icon}</div>
+      <div class="tc-name">${t.name}</div>
+      <div class="tc-bar-track"><div class="tc-bar-fill" style="width:${locked?0:pct}%"></div></div>
+      <div class="tc-meta">${locked?`🔒 Unlocks at Level ${t.unlockAt}`:`${td.answered} answered · ${pct}% accuracy`}</div>
+    </div>`;
+  }).join('');
+  const dailyDone=P.settings.dailyGoal<=0;
+  set('app-content',`
+    <div class="stats-band">
+      <div class="stat-card"><div class="stat-num">${P.streak}</div><div class="stat-lbl">Day Streak 🔥</div></div>
+      <div class="stat-card"><div class="stat-num">${P.level}</div><div class="stat-lbl">Level ⭐</div></div>
+      <div class="stat-card"><div class="stat-num">${P.totalAnswered}</div><div class="stat-lbl">Questions</div></div>
+    </div>
+    <div class="daily-card" onclick="navigate('#topics')">
+      <div class="daily-badge">Daily Challenge</div>
+      <div class="card-title">Pick a topic and study today</div>
+      <div class="card-sub">${P.settings.dailyGoal} questions goal · ${P.xp} XP earned today</div>
+    </div>
+    <div class="section-title">Topics</div>
+    <div class="topic-grid">${topicCards}</div>
+  `);
+}
+
+function renderTopics(){
+  const cards=Object.values(TOPICS).map(t=>{
+    const td=P.topics[t.id];
+    const locked=!td.unlocked;
+    const pct=td.answered>0?Math.min(100,Math.round(100*td.correct/td.answered)):0;
+    return `<div class="topic-card${locked?' locked':''}" ${locked?'':`onclick="navigate('#topic/${t.id}')"`}>
+      <div class="tc-icon">${t.icon}</div>
+      <div class="tc-name">${t.name}</div>
+      <div class="tc-bar-track"><div class="tc-bar-fill" style="width:${locked?0:pct}%"></div></div>
+      <div class="tc-meta">${locked?`🔒 Level ${t.unlockAt} required`:`${td.answered} answered · ${td.sessions} sessions`}</div>
+    </div>`;
+  }).join('');
+  set('app-content',`<div class="section-title">All Topics</div><div class="topic-grid">${cards}</div>`);
+}
+
+function renderTopicDetail(topicId){
+  const t=TOPICS[topicId];
+  if(!t){navigate('#topics');return;}
+  const td=P.topics[topicId];
+  if(!td.unlocked){navigate('#topics');return;}
+  const qs=QUESTIONS.filter(q=>q.topic===topicId);
+  const mc=qs.filter(q=>q.type==='multiple_choice').length;
+  const fc=qs.filter(q=>q.type==='flashcard').length;
+  const mt=qs.filter(q=>q.type==='match').length;
+  set('app-content',`
+    <div class="topic-detail-hdr">
+      <div class="topic-hdr-icon">${t.icon}</div>
+      <div class="topic-hdr-name">${t.name}</div>
+      <div class="topic-hdr-sub">${qs.length} questions · ${td.answered} answered · ${td.sessions} sessions</div>
+    </div>
+    <div class="section-title">Choose Study Mode</div>
+    <div class="mode-grid">
+      <div class="mode-card" onclick="startSession('${topicId}','learn')">
+        <div class="mode-icon">🧠</div>
+        <div class="mode-name">Learn</div>
+        <div class="card-sub">${mc} multiple choice</div>
+      </div>
+      <div class="mode-card" onclick="startSession('${topicId}','flashcard')">
+        <div class="mode-icon">🃏</div>
+        <div class="mode-name">Flashcards</div>
+        <div class="card-sub">${fc} cards</div>
+      </div>
+      <div class="mode-card" onclick="startSession('${topicId}','match')">
+        <div class="mode-icon">🔗</div>
+        <div class="mode-name">Match</div>
+        <div class="card-sub">${mt} sets</div>
+      </div>
+    </div>
+    <div class="section-title">Questions</div>
+    ${qs.slice(0,8).map(q=>`<div class="q-row" onclick="showQModal('${q.id}')">
+      <div class="q-row-text">${esc(q.type==='flashcard'?q.front:q.type==='match'?q.instruction:q.type==='true_false'?q.statement:q.question)}</div>
+      <div class="q-row-meta">
+        <span class="chip chip-${q.difficulty}">${q.difficulty}</span>
+        ${q.recentlyAsked?`<span class="chip chip-recent">📌 ${q.recentlyAskedAt||'Recent'}</span>`:''}
+        ${q.companies.slice(0,2).map(c=>`<span class="chip chip-company">${c}</span>`).join('')}
+      </div>
+    </div>`).join('')}
+    ${qs.length>8?`<div style="text-align:center;color:var(--text-dim);font-size:12px;padding:12px">+${qs.length-8} more questions in study sessions</div>`:''}
+  `);
+}
+
+function renderSession(){
+  if(!sess){navigate('#home');return;}
+  const q=sessQ();
+  if(!q){endSession();return;}
+  const pct=Math.round(100*sess.idx/sess.questions.length);
+  const hdr=`<div class="session-hdr">
+    <button class="btn btn-ghost" onclick="if(confirm('End session?')){sess=null;navigate('#home');}">✕</button>
+    <div class="sess-progress"><div class="sess-progress-fill" style="width:${pct}%"></div></div>
+    <div class="sess-counter">${sess.idx+1}/${sess.questions.length}</div>
+  </div>`;
+  const mode=sess.mode==='flashcard'?'flashcard':
+             sess.mode==='match'&&q.type==='match'?'match':
+             q.type==='true_false'?'true_false':'multiple_choice';
+  set('app-content',hdr+(mode==='flashcard'?renderFC(q):mode==='match'?renderMatch(q):mode==='true_false'?renderTF(q):renderMC(q)));
+  renderMath(el('app-content'));
+}
+
+function renderFC(q){
+  return `<div class="fc-wrap">
+    <div class="fc-perspective">
+      <div class="fc-card${sess.fcFlipped?' flipped':''}" id="fc-card" onclick="flipCard()">
+        <div class="fc-face fc-face-front">
+          <div class="fc-label">Question</div>
+          <div class="fc-text">${esc(q.front)}</div>
+          <div class="fc-hint">Tap to reveal answer</div>
+        </div>
+        <div class="fc-face fc-face-back">
+          <div class="fc-label">Answer</div>
+          <div class="fc-text">${esc(q.back)}</div>
+        </div>
+      </div>
+    </div>
+    <div class="fc-actions${sess.fcFlipped?'':' invisible'}" id="fc-actions">
+      <button class="btn btn-err btn-full" onclick="fcAnswer(false)">✗ Missed it</button>
+      <button class="btn btn-ok btn-full" onclick="fcAnswer(true)">✓ Got it!</button>
+    </div>
+  </div>`;
+}
+window.flipCard=function(){if(!sess)return;sess.fcFlipped=true;const c=el('fc-card');if(c)c.classList.add('flipped');const a=el('fc-actions');if(a)a.classList.remove('invisible');renderMath(c);};
+window.fcAnswer=function(correct){onAnswer(correct,10);nextQuestion();};
+
+function renderMC(q){
+  const choices=shuffle([...q.choices]);
+  const choiceHtml=choices.map(c=>`
+    <button class="mc-choice" id="mc-${c.id}" onclick="mcAnswer('${c.id}',${c.correct},this)" data-correct="${c.correct}">
+      <span class="mc-choice-id">${c.id.toUpperCase()}</span>${esc(c.text)}
+    </button>`).join('');
+  return `<div class="mc-wrap">
+    <div class="mc-question">${esc(q.question)}</div>
+    <div class="mc-choices">${choiceHtml}</div>
+    <div id="mc-explain" style="display:none" class="mc-explain"></div>
+    <div id="mc-next" style="display:none" class="mc-next"><button class="btn btn-primary btn-full" onclick="nextQuestion()">Next →</button></div>
+  </div>`;
+}
+window.mcAnswer=function(id,correct,btn){
+  const btns=document.querySelectorAll('.mc-choice');
+  btns.forEach(b=>{b.disabled=true;if(b.dataset.correct==='true')b.classList.add('correct');});
+  if(!correct)btn.classList.add('wrong');
+  onAnswer(correct);
+  const q=sessQ();
+  const expl=el('mc-explain');
+  if(expl&&q){expl.style.display='block';expl.innerHTML=`<strong>${correct?'✓ Correct!':'✗ Incorrect.'}</strong> ${esc(q.explanation)}`;renderMath(expl);}
+  const nx=el('mc-next');if(nx)nx.style.display='block';
+};
+
+function renderTF(q){
+  return `<div class="tf-wrap">
+    <div class="tf-statement">${esc(q.statement)}</div>
+    <div class="tf-btns">
+      <button class="tf-btn true-btn" id="tf-true" onclick="tfAnswer(true,this)">✓ True</button>
+      <button class="tf-btn false-btn" id="tf-false" onclick="tfAnswer(false,this)">✗ False</button>
+    </div>
+    <div id="tf-explain" style="display:none" class="mc-explain"></div>
+    <div id="tf-next" style="display:none" class="mc-next"><button class="btn btn-primary btn-full" onclick="nextQuestion()">Next →</button></div>
+  </div>`;
+}
+window.tfAnswer=function(answer,btn){
+  const q=sessQ();
+  const correct=answer===q.isTrue;
+  document.querySelectorAll('.tf-btn').forEach(b=>b.disabled=true);
+  const trueBtn=el('tf-true'),falseBtn=el('tf-false');
+  if(q.isTrue){if(trueBtn)trueBtn.classList.add('correct');}else{if(falseBtn)falseBtn.classList.add('correct');}
+  if(!correct)btn.classList.add('wrong');
+  onAnswer(correct);
+  const expl=el('tf-explain');
+  if(expl){expl.style.display='block';expl.innerHTML=`<strong>${correct?'✓ Correct!':'✗ Incorrect.'}</strong> ${esc(q.explanation)}`;renderMath(expl);}
+  const nx=el('tf-next');if(nx)nx.style.display='block';
+};
+
+function renderMatch(q){
+  if(!sess.matchState){
+    const left=shuffle(q.pairs.map(p=>({id:p.leftId,text:p.left,matchId:p.rightId})));
+    const right=shuffle(q.pairs.map(p=>({id:p.rightId,text:p.right,matchId:p.leftId})));
+    sess.matchState={left,right,locked:new Set(),selectedLeft:null,correct:0};
+  }
+  const ms=sess.matchState;
+  const leftHtml=ms.left.map(item=>`
+    <div class="match-chip${ms.locked.has(item.id)?' locked':item.id===ms.selectedLeft?' sel':''}"
+         id="ml-${item.id}" onclick="matchSelectLeft('${item.id}')">${esc(item.text)}</div>`).join('');
+  const rightHtml=ms.right.map(item=>`
+    <div class="match-chip${ms.locked.has(item.id)?' locked':''}"
+         id="mr-${item.id}" onclick="matchSelectRight('${item.id}')">${esc(item.text)}</div>`).join('');
+  return `<div class="match-wrap">
+    <div class="match-instr">${esc(q.instruction)}</div>
+    <div class="match-cols">
+      <div class="match-col" id="match-left">${leftHtml}</div>
+      <div class="match-col" id="match-right">${rightHtml}</div>
+    </div>
+    <div id="match-explain" style="display:none" class="mc-explain"></div>
+    <div id="match-next" style="display:none" class="mc-next"><button class="btn btn-primary btn-full" onclick="nextQuestion()">Next →</button></div>
+  </div>`;
+}
+window.matchSelectLeft=function(id){
+  const ms=sess.matchState;
+  if(!ms||ms.locked.has(id))return;
+  ms.selectedLeft=ms.selectedLeft===id?null:id;
+  renderSession();
+};
+window.matchSelectRight=function(id){
+  const ms=sess.matchState;
+  if(!ms||!ms.selectedLeft||ms.locked.has(id))return;
+  const q=sessQ();
+  const leftItem=ms.left.find(x=>x.id===ms.selectedLeft);
+  const correct=leftItem&&leftItem.matchId===id;
+  if(correct){
+    ms.locked.add(ms.selectedLeft);ms.locked.add(id);
+    ms.correct++;ms.selectedLeft=null;
+    if(ms.locked.size===ms.left.length*2){
+      onAnswer(true,20);
+      const expl=el('match-explain');
+      if(expl){expl.style.display='block';expl.innerHTML=`<strong>✓ All matched!</strong> ${esc(q.explanation)}`;renderMath(expl);}
+      const nx=el('match-next');if(nx)nx.style.display='block';
+    }else{renderSession();}
+  }else{
+    const lEl=el('ml-'+ms.selectedLeft);const rEl=el('mr-'+id);
+    if(lEl)lEl.classList.add('wrong-shake');if(rEl)rEl.classList.add('wrong-shake');
+    setTimeout(()=>{ms.selectedLeft=null;renderSession();},400);
+  }
+};
+
+function renderComplete(pct){
+  const circum=2*Math.PI*55;
+  const dash=Math.round(circum*pct/100);
+  const qs=sess?sess.questions:[];
+  const wrongOnes=qs.filter(q=>{const qd=getQ(q.id);return qd.timesAnswered>0&&qd.masteryLevel===0;});
+  set('app-content',`
+    <div class="complete-wrap anim-slide">
+      <h2>Session Complete!</h2>
+      <div class="score-ring">
+        <svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="55"/><circle class="fill" cx="60" cy="60" r="55" stroke-dasharray="${dash} ${circum}" stroke-dashoffset="0"/></svg>
+        <div class="score-pct">${pct}%</div>
+      </div>
+      <div class="xp-breakdown">
+        <div class="xp-row"><span>Questions Answered</span><span>${sess?sess.questions.length:0}</span></div>
+        <div class="xp-row"><span>Correct</span><span>${sess?sess.correct:0}</span></div>
+        <div class="xp-row"><span>XP Earned</span><span style="color:var(--accent)">+${sess?sess.xpEarned:0}</span></div>
+        <div class="xp-row"><span>Total XP</span><span>${P.xp}</span></div>
+      </div>
+      ${wrongOnes.length?`<div style="width:100%;max-width:400px"><div class="section-title">Review These</div>
+      ${wrongOnes.slice(0,3).map(q=>`<div class="q-row"><div class="q-row-text">${esc(q.type==='flashcard'?q.front:q.type==='true_false'?q.statement:q.question)}</div></div>`).join('')}
+      </div>`:''}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:400px">
+        <button class="btn btn-secondary btn-full" onclick="startSession('${sess?sess.topicId:'aerodynamics'}','${sess?sess.mode:'learn'}')">Study Again</button>
+        <button class="btn btn-primary btn-full" onclick="sess=null;navigate('#home')">Home</button>
+      </div>
+    </div>
+  `);
+  sess=null;
+}
+
+function renderCompanies(){
+  const all=Object.values(COMPANIES);
+  let active=el('company-active-tab')?el('company-active-tab').dataset.id:all[0].id;
+  if(!P.companies.includes(active)){P.companies.push(active);checkAchievements();saveP();}
+  const tabs=all.map(c=>`<button class="company-tab${c.id===active?' active':''}" onclick="switchCompany('${c.id}')">${c.icon} ${c.name}</button>`).join('');
+  const co=COMPANIES[active];
+  const qs=QUESTIONS.filter(q=>q.companies.some(c=>c.toLowerCase().replace(/\s+/g,'')===active||c===co.name));
+  set('app-content',`
+    <div class="company-tabs">${tabs}</div>
+    <input type="hidden" id="company-active-tab" data-id="${active}">
+    <div style="margin-bottom:16px">
+      <div style="font-size:22px;font-weight:700">${co.icon} ${co.name}</div>
+      <div style="font-size:13px;color:var(--text-dim);margin-top:4px">${qs.length} practice questions</div>
+    </div>
+    ${qs.map(q=>`<div class="q-row" onclick="showQModal('${q.id}')">
+      <div class="q-row-text">${esc(q.type==='flashcard'?q.front:q.type==='true_false'?q.statement:q.type==='match'?q.instruction:q.question)}</div>
+      <div class="q-row-meta">
+        <span class="chip chip-${q.difficulty}">${q.difficulty}</span>
+        <span class="chip chip-company">${TOPICS[q.topic]?TOPICS[q.topic].name:q.topic}</span>
+        ${q.recentlyAsked?`<span class="chip chip-recent">📌 ${q.recentlyAskedAt||'Recent'}</span>`:''}
+        ${(q.stages||[]).map(s=>`<span class="chip chip-stage">${s}</span>`).join('')}
+      </div>
+    </div>`).join('')}
+    ${qs.length===0?`<div style="text-align:center;padding:40px;color:var(--text-dim)">No questions tagged for ${co.name} yet.<br>Browse topics to study relevant content.</div>`:''}
+  `);
+}
+window.switchCompany=function(id){
+  if(!P.companies.includes(id)){P.companies.push(id);checkAchievements();saveP();}
+  const tab=el('company-active-tab');if(tab)tab.dataset.id=id;
+  renderCompanies();
+  renderMath(el('app-content'));
+};
+
+function renderAchievements(){
+  const cards=ACHIEVEMENTS.map(a=>{
+    const earned=P.achievements.includes(a.id);
+    return `<div class="ach-card${earned?' earned':' locked'}">
+      <div class="ach-icon">${earned?a.icon:'❓'}</div>
+      <div class="ach-name">${earned?a.name:a.id==='midnight'||a.id==='speed_5'?'???':a.name}</div>
+      <div class="ach-desc">${earned?a.desc:a.id==='midnight'||a.id==='speed_5'?'Hidden — keep studying!':a.desc}</div>
+    </div>`;
+  }).join('');
+  set('app-content',`
+    <div class="section-title">Achievements (${P.achievements.length}/${ACHIEVEMENTS.length})</div>
+    <div class="ach-grid">${cards}</div>
+  `);
+}
+
+function renderProfile(){
+  const nextXP=xpForNext(P.level);
+  const curXP=xpForLevel(P.level);
+  const pct=nextXP>curXP?Math.round(100*(P.xp-curXP)/(nextXP-curXP)):100;
+  const accBars=Object.values(TOPICS).map(t=>{
+    const td=P.topics[t.id];
+    const p=td.answered>0?Math.min(100,Math.round(100*td.correct/td.answered)):0;
+    return `<div class="acc-row">
+      <div class="acc-label">${t.icon} ${t.name}</div>
+      <div class="acc-track"><div class="acc-fill" style="width:${p}%"></div></div>
+      <div class="acc-pct">${p}%</div>
+    </div>`;
+  }).join('');
+  set('app-content',`
+    <div class="profile-lvl">
+      <div class="profile-avatar">🚀</div>
+      <div>
+        <div class="profile-lvl-num">Level ${P.level}</div>
+        <div style="font-size:13px;color:var(--text-dim);margin-bottom:6px">${P.xp} total XP</div>
+        <div class="xp-track" style="width:200px"><div class="xp-fill" style="width:${pct}%"></div></div>
+        <div style="font-size:11px;color:var(--text-dim);margin-top:3px">${P.xp-curXP} / ${nextXP-curXP} XP to Level ${P.level+1}</div>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;text-align:center">
+        <div><div class="stat-num">${P.streak}</div><div style="font-size:11px;color:var(--text-dim)">Streak</div></div>
+        <div><div class="stat-num">${P.totalAnswered}</div><div style="font-size:11px;color:var(--text-dim)">Answered</div></div>
+        <div><div class="stat-num">${P.totalAnswered>0?Math.round(100*P.totalCorrect/P.totalAnswered):0}%</div><div style="font-size:11px;color:var(--text-dim)">Accuracy</div></div>
+      </div>
+    </div>
+    <div class="section-title">Accuracy by Topic</div>
+    <div class="card" style="margin-bottom:16px">${accBars}</div>
+    <button class="btn btn-secondary btn-full" onclick="if(confirm('Reset all progress?')){P=DEFAULT_PROGRESS();saveP();updateHeader();navigate('#home');}">Reset Progress</button>
+  `);
+}
+
+function showQModal(id){
+  const q=QUESTIONS.find(x=>x.id===id);
+  if(!q)return;
+  const title=q.type==='flashcard'?q.front:q.type==='true_false'?q.statement:q.type==='match'?q.instruction:q.question;
+  const answer=q.type==='multiple_choice'?q.choices.find(c=>c.correct)?.text:
+                q.type==='true_false'?(q.isTrue?'TRUE':'FALSE'):
+                q.type==='flashcard'?q.back:
+                q.pairs.map(p=>`${p.left} → ${p.right}`).join('; ');
+  el('modal-body').innerHTML=`
+    <div style="margin-bottom:12px"><span class="chip chip-${q.difficulty}">${q.difficulty}</span> <span class="chip chip-stage">${q.topic}</span></div>
+    <div style="font-size:15px;font-weight:500;margin-bottom:16px;line-height:1.6">${esc(title)}</div>
+    <div style="border-top:1px solid var(--border);padding-top:12px;margin-bottom:12px">
+      <div style="font-size:11px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">Answer</div>
+      <div style="font-size:14px;line-height:1.6">${esc(answer||'')}</div>
+    </div>
+    ${q.explanation?`<div style="border-top:1px solid var(--border);padding-top:12px">
+      <div style="font-size:11px;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">Explanation</div>
+      <div style="font-size:13px;line-height:1.65;color:var(--text-dim)">${esc(q.explanation)}</div>
+    </div>`:''}
+    <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">
+      ${q.companies.map(c=>`<span class="chip chip-company">${c}</span>`).join('')}
+      ${(q.stages||[]).map(s=>`<span class="chip chip-stage">${s}</span>`).join('')}
+    </div>
+    <button class="btn btn-primary btn-full" style="margin-top:16px" onclick="closeModal();navigate('#topic/${q.topic}')">Study This Topic</button>
+  `;
+  el('modal-overlay').classList.remove('hidden');
+  renderMath(el('modal-body'));
+}
+window.closeModal=function(){el('modal-overlay').classList.add('hidden');};
+
+// === UI HELPERS ===
+function showXPToast(text){
+  const t=el('xp-toast');if(!t)return;
+  t.textContent=text;t.classList.remove('hidden');
+  clearTimeout(t._timer);t._timer=setTimeout(()=>t.classList.add('hidden'),2000);
+}
+function showAchToast(a){
+  const t=el('ach-toast');if(!t)return;
+  t.innerHTML=`${a.icon} Achievement Unlocked: ${a.name}`;t.classList.remove('hidden');
+  clearTimeout(t._timer);t._timer=setTimeout(()=>t.classList.add('hidden'),3500);
+}
+function showLevelUp(lvl){
+  const o=el('level-up-overlay');if(!o)return;
+  o.innerHTML=`<div style="font-size:18px;color:var(--text-dim)">LEVEL UP!</div>
+    <div class="lvlup-num">${lvl}</div>
+    <div style="font-size:16px;color:var(--text-dim)">New topics may be unlocked</div>
+    <button class="btn btn-primary" onclick="el('level-up-overlay').classList.add('hidden')">Continue</button>`;
+  o.classList.remove('hidden');
+}
+function renderMath(container){
+  if(!window.renderMathInElement||!window.katexReady)return;
+  try{renderMathInElement(container||document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false});}catch(e){}
+}
+document.addEventListener('katex-ready',()=>{window.katexReady=true;renderMath(document.getElementById('app-content'));renderMath(document.getElementById('modal-body'));});
+
+function updateHeader(){
+  const curXP=xpForLevel(P.level);
+  const nextXP=xpForNext(P.level);
+  const pct=nextXP>curXP?Math.round(100*(P.xp-curXP)/(nextXP-curXP)):100;
+  set('app-header',`
+    <div class="hdr-logo">Aero<span>Prep</span></div>
+    <div class="hdr-xp">
+      <div class="xp-label"><span>Lvl ${P.level}</span><span>${P.xp} XP</span></div>
+      <div class="xp-track"><div class="xp-fill" style="width:${pct}%"></div></div>
+    </div>
+    <div class="hdr-streak">🔥 ${P.streak}</div>
+  `);
+}
+
+function renderNav(hash){
+  const items=[
+    {icon:'🏠',label:'Home',hash:'#home'},
+    {icon:'📚',label:'Topics',hash:'#topics'},
+    {icon:'🏢',label:'Companies',hash:'#companies'},
+    {icon:'🏆',label:'Achieve',hash:'#achievements'},
+    {icon:'👤',label:'Profile',hash:'#profile'},
+  ];
+  set('bottom-nav',items.map(it=>`
+    <button class="nav-btn${hash===it.hash||hash.startsWith(it.hash+'/')?' active':''}" onclick="navigate('${it.hash}')">
+      <span class="nav-icon">${it.icon}</span>${it.label}
+    </button>`).join(''));
+}
+
+// === BOOTSTRAP ===
+loadP();
+updateStreak();
+unlockTopics();
+updateHeader();
+renderNav(window.location.hash||'#home');
+router();
+</script>
+</body>
+</html>
