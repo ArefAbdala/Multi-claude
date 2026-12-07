@@ -178,13 +178,12 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
 </div>
 <script>
 const TOPICS={
-  aerodynamics:        {id:'aerodynamics',       name:'Aerodynamics',       icon:'🌊',unlockAt:1,color:'#60a5fa'},
-  structures:          {id:'structures',          name:'Structures',          icon:'🔧',unlockAt:1,color:'#a78bfa'},
-  orbital_mechanics:   {id:'orbital_mechanics',  name:'Orbital Mechanics',  icon:'🛸',unlockAt:2,color:'#34d399'},
-  propulsion:          {id:'propulsion',          name:'Propulsion',          icon:'🚀',unlockAt:2,color:'#f97316'},
-  control_systems:     {id:'control_systems',    name:'Control Systems',    icon:'🎛️',unlockAt:3,color:'#fb7185'},
-  systems_engineering: {id:'systems_engineering',name:'Systems Engineering',icon:'📐',unlockAt:3,color:'#e879f9'},
-  flight_mechanics:    {id:'flight_mechanics',   name:'Flight Mechanics',   icon:'✈️',unlockAt:4,color:'#fbbf24'},
+  structures:          {id:'structures',          name:'Structures',          icon:'🔧',color:'#a78bfa'},
+  orbital_mechanics:   {id:'orbital_mechanics',  name:'Orbital Mechanics',  icon:'🛸',color:'#34d399'},
+  propulsion:          {id:'propulsion',          name:'Propulsion',          icon:'🚀',color:'#f97316'},
+  control_systems:     {id:'control_systems',    name:'Control Systems',    icon:'🎛️',color:'#fb7185'},
+  systems_engineering: {id:'systems_engineering',name:'Systems Engineering',icon:'📐',color:'#e879f9'},
+  flight_mechanics:    {id:'flight_mechanics',   name:'Flight Mechanics',   icon:'✈️',color:'#fbbf24'},
 };
 const COMPANIES={
   spacex:    {id:'spacex',    name:'SpaceX',          icon:'🚀'},
@@ -196,7 +195,6 @@ const COMPANIES={
   northrop:  {id:'northrop',  name:'Northrop Grumman',icon:'🛩️'},
   ge:        {id:'ge',        name:'GE Aerospace',    icon:'⚙️'},
 };
-const LEVEL_THRESHOLDS=[0,100,250,500,850,1350,2000,2800,3750,4850,6200,7800,9700,12000,15000];
 const ACHIEVEMENTS=[
   {id:'first_q',   name:'First Flight',    icon:'🛫',desc:'Answer your first question'},
   {id:'first_sess',name:'Session Pilot',   icon:'✅',desc:'Complete your first study session'},
@@ -204,8 +202,7 @@ const ACHIEVEMENTS=[
   {id:'streak_7',  name:'Weekly Warrior',  icon:'🌟',desc:'Maintain a 7-day streak'},
   {id:'streak_30', name:'Iron Discipline', icon:'💎',desc:'30-day streak'},
   {id:'perfect',   name:'Ace It',          icon:'💯',desc:'Perfect score on a session (10+ questions)'},
-  {id:'hard_50',   name:'Hard Mode',       icon:'🔬',desc:'Answer 50 hard questions correctly'},
-  {id:'all_topics',name:'Renaissance',     icon:'🎓',desc:'Study all 7 topics'},
+  {id:'all_topics',name:'Renaissance',     icon:'🎓',desc:'Study all 6 topics'},
   {id:'all_cos',   name:'Industry Scout',  icon:'🏢',desc:'Browse all 8 companies'},
   {id:'mastered',  name:'Topic Master',    icon:'🏆',desc:'Reach 90% mastery in one topic'},
   {id:'q100',      name:'Century Club',    icon:'💫',desc:'Answer 100 questions'},
@@ -213,104 +210,12 @@ const ACHIEVEMENTS=[
   {id:'recovery',  name:'Comeback Kid',    icon:'💪',desc:'Answer correctly after 3 wrong in a row'},
   {id:'speed_5',   name:'Speed Round',     icon:'⚡',desc:'Answer 5 questions in under 60 seconds'},
   {id:'midnight',  name:'Night Owl',       icon:'🦉',desc:'Study past midnight'},
-  {id:'aero_ace',  name:'Aero Ace',        icon:'🌊',desc:'Master the Aerodynamics topic'},
   {id:'orbital',   name:'Orbital Ranger',  icon:'🛸',desc:'Master the Orbital Mechanics topic'},
-  {id:'rocket_sci',name:'Rocket Scientist',icon:'🚀',desc:'Master all 7 topics'},
+  {id:'rocket_sci',name:'Complete Scholar',icon:'🚀',desc:'Master all 6 topics'},
 ];
 
 // === QUESTIONS ===
 const QUESTIONS=[
-// ---- AERODYNAMICS (15) ----
-{id:'aero-mc-001',topic:'aerodynamics',subtopic:'fundamentals',difficulty:'easy',type:'multiple_choice',
- question:"According to Bernoulli's principle, as fluid velocity increases along a streamline:",
- choices:[{id:'a',text:'Static pressure increases',correct:false},{id:'b',text:'Static pressure decreases',correct:true},{id:'c',text:'Total pressure increases',correct:false},{id:'d',text:'Dynamic pressure is constant',correct:false}],
- explanation:"Bernoulli: $$P + \\frac{1}{2}\\rho V^2 = \\text{const}$$ (inviscid, incompressible, steady, along streamline). As \\(V\\uparrow\\), static pressure \\(P\\downarrow\\) to conserve total pressure \\(p_t = P + \\frac{1}{2}\\rho V^2\\).",
- companies:['Boeing','NASA'],stages:['Phone Screen'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
-
-{id:'aero-mc-002',topic:'aerodynamics',subtopic:'boundary_layer',difficulty:'medium',type:'multiple_choice',
- question:"On a smooth flat plate in low-turbulence flow, boundary layer transition typically begins near local Reynolds number:",
- choices:[{id:'a',text:'1×10⁴',correct:false},{id:'b',text:'1×10⁵',correct:false},{id:'c',text:'5×10⁵',correct:true},{id:'d',text:'5×10⁷',correct:false}],
- explanation:"Critical \\(Re_x = \\rho V x/\\mu \\approx 5\\times10^5\\) for a smooth plate in low-turbulence flow. Surface roughness and freestream turbulence lower it. Above \\(Re_{x,cr}\\), inertial forces dominate viscous forces and flow becomes turbulent.",
- companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
-
-{id:'aero-mc-003',topic:'aerodynamics',subtopic:'compressible',difficulty:'hard',type:'multiple_choice',
- question:"At M=2, a normal shock forms at a Pitot tube face. The total pressure ratio p₀₂/p₀₁ is approximately:",
- choices:[{id:'a',text:'0.50',correct:false},{id:'b',text:'0.72',correct:true},{id:'c',text:'0.88',correct:false},{id:'d',text:'1.00 (conserved)',correct:false}],
- explanation:"Normal shock M₁=2, γ=1.4: static ratio p₂/p₁=4.5, downstream M₂≈0.577. Combining isentropic relations before and after: $$\\frac{p_{t2}}{p_{t1}} \\approx 0.721$$ Total pressure always decreases across a shock — it is an irreversible (entropy-generating) process.",
- companies:['Lockheed Martin','NASA'],stages:['Technical Interview','Onsite'],recentlyAsked:true,recentlyAskedAt:'2024-Q3',xpReward:25},
-
-{id:'aero-mc-004',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'easy',type:'multiple_choice',
- question:"The induced drag coefficient CDᵢ for a finite wing is:",
- choices:[{id:'a',text:'CDᵢ = CL²/(π e AR)',correct:true},{id:'b',text:'CDᵢ = CL / AR',correct:false},{id:'c',text:'CDᵢ = CL² AR / π',correct:false},{id:'d',text:'CDᵢ = CL / (π e)',correct:false}],
- explanation:"Prandtl lifting-line: $$C_{D_i} = \\frac{C_L^2}{\\pi e AR}$$ where \\(e\\) = Oswald efficiency (0 < e ≤ 1) and AR = aspect ratio. For an elliptical planform e=1. Higher AR or winglets reduce induced drag — why long-range airliners use high-AR wings.",
- companies:['Boeing','NASA','Lockheed Martin'],stages:['Phone Screen','Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
-
-{id:'aero-mc-005',topic:'aerodynamics',subtopic:'compressible',difficulty:'medium',type:'multiple_choice',
- question:"The Prandtl-Glauert correction Cp = Cp_inc / √(1−M²) is valid for:",
- choices:[{id:'a',text:'All Mach numbers below 1',correct:false},{id:'b',text:'Subsonic compressible flow away from M≈1 (M < ~0.7)',correct:true},{id:'c',text:'Supersonic flow only',correct:false},{id:'d',text:'Incompressible flow (M → 0)',correct:false}],
- explanation:"$$C_p = \\frac{C_{p,inc}}{\\sqrt{1-M_\\infty^2}}$$ Valid only for subsonic compressible flow, far from sonic speed. The formula is singular at M=1 (Prandtl-Glauert singularity). Practical limit ~M=0.7. Transonic flows require different corrections (Kármán-Tsien, Laitone).",
- companies:['Boeing','GE Aerospace'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
-
-{id:'aero-mc-006',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'medium',type:'multiple_choice',
- question:"Thin airfoil theory for 2D incompressible flow gives lift curve slope dCL/dα equal to:",
- choices:[{id:'a',text:'2π per radian',correct:true},{id:'b',text:'π per radian',correct:false},{id:'c',text:'4π per radian',correct:false},{id:'d',text:'0.11 per degree (same thing)',correct:false}],
- explanation:"Thin airfoil theory: $$\\frac{dC_L}{d\\alpha} = 2\\pi\\ \\text{rad}^{-1} \\approx 0.1097\\ \\text{deg}^{-1}$$ Note: 0.11/deg ≠ 2π/rad (2π/rad ≈ 6.28/rad). For finite wings, Prandtl lifting-line gives \\(a_w = 2\\pi AR/(AR+2)\\).",
- companies:['Boeing'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
-
-{id:'aero-mc-007',topic:'aerodynamics',subtopic:'compressible',difficulty:'medium',type:'multiple_choice',
- question:"Wave drag on a transonic aircraft begins to appear significantly above:",
- choices:[{id:'a',text:'M = 0.3',correct:false},{id:'b',text:'The critical Mach number Mcr',correct:true},{id:'c',text:'M = 1.0 exactly',correct:false},{id:'d',text:'The drag divergence Mach MDD',correct:false}],
- explanation:"\\(M_{cr}\\) = freestream Mach at which local supersonic flow first appears on the wing. Above \\(M_{cr}\\), shockwaves form and wave drag appears. \\(M_{DD}\\) (where \\(dC_D/dM\\) becomes large) is slightly above \\(M_{cr}\\). Supercritical airfoils raise \\(M_{cr}\\) by flattening the suction peak.",
- companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
-
-{id:'aero-fc-001',topic:'aerodynamics',subtopic:'fundamentals',difficulty:'easy',type:'flashcard',
- front:"State Bernoulli's equation for incompressible flow and its four key assumptions.",
- back:"$$P + \\frac{1}{2}\\rho V^2 + \\rho g h = \\text{const (along a streamline)}$$\n\nAssumptions:\n1. Inviscid (no viscosity)\n2. Incompressible (ρ = const)\n3. Steady flow\n4. Along a single streamline\n\nTotal pressure \\(p_t = P + \\frac{1}{2}\\rho V^2\\) is conserved in this model.",
- companies:['Boeing','NASA','SpaceX'],stages:['Phone Screen'],recentlyAsked:true,recentlyAskedAt:'2024-Q4',xpReward:10},
-
-{id:'aero-fc-002',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'easy',type:'flashcard',
- front:"Define the lift coefficient CL — formula, what makes it dimensionless, and its key uses.",
- back:"$$C_L = \\frac{L}{q_\\infty S} = \\frac{L}{\\frac{1}{2}\\rho_\\infty V_\\infty^2 S}$$\n\n• Dimensionless — captures aerodynamic shape independent of size/speed\n• At fixed \\(C_L\\), lift scales with \\(\\rho V^2 S\\)\n• Stall: \\(\\alpha > \\alpha_{stall}\\) → \\(C_L\\) drops sharply\n• Thin airfoil theory: \\(C_L = 2\\pi\\alpha\\) (symmetric, 2D, incompressible)",
- companies:['Boeing','NASA','Lockheed Martin'],stages:['Phone Screen','Technical Interview'],recentlyAsked:true,recentlyAskedAt:'2025-Q1',xpReward:10},
-
-{id:'aero-fc-003',topic:'aerodynamics',subtopic:'boundary_layer',difficulty:'medium',type:'flashcard',
- front:"Define the Reynolds number and explain how it governs boundary layer behavior.",
- back:"$$Re = \\frac{\\rho V L}{\\mu} = \\frac{V L}{\\nu}$$\n\nRatio of inertial to viscous forces.\n\n• Low Re: laminar BL — low friction, separates easily\n• High Re: turbulent BL — higher friction, resists separation\n• Flat plate transition: \\(Re_x \\approx 3\\times10^5\\) to \\(10^6\\)\n• Turbulent BL: \\(\\delta \\propto x^{4/5}\\); laminar: \\(\\delta \\propto x^{1/2}\\)",
- companies:['Boeing','NASA','GE Aerospace'],stages:['Phone Screen','Technical Interview'],recentlyAsked:false,xpReward:15},
-
-{id:'aero-fc-004',topic:'aerodynamics',subtopic:'compressible',difficulty:'medium',type:'flashcard',
- front:"Compare normal shocks and oblique shocks — formation, key differences, and what is conserved.",
- back:"Normal shock:\n• Perpendicular to flow; downstream is always SUBSONIC\n• Maximum total pressure loss for given upstream Mach\n• Forms in front of blunt bodies, in overexpanded nozzles\n\nOblique shock:\n• Inclined at shock angle β; downstream can remain supersonic\n• Less total pressure loss; governed by θ-β-M relation\n• Forms at sharp compression corners\n\nBoth: \\(p_t\\) decreases; static p, T, ρ increase; total enthalpy conserved.",
- companies:['Lockheed Martin','SpaceX','NASA'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
-
-{id:'aero-tf-001',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'easy',type:'true_false',
- statement:"A symmetric airfoil generates zero lift at zero angle of attack.",
- isTrue:true,
- explanation:"TRUE. No camber → identical pressure distributions on upper and lower surfaces at α=0° → net lift = 0, C_L = 0. Thin airfoil theory: \\(C_L = 2\\pi\\alpha\\), confirming \\(C_L = 0\\) at \\(\\alpha = 0\\) for a symmetric airfoil.",
- companies:['Boeing','NASA'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
-
-{id:'aero-tf-002',topic:'aerodynamics',subtopic:'compressible',difficulty:'medium',type:'true_false',
- statement:"Total (stagnation) pressure is conserved across a normal shock wave.",
- isTrue:false,
- explanation:"FALSE. A shock is an irreversible process — entropy increases. Total pressure ALWAYS decreases: \\(\\Delta s = -R\\ln(p_{t2}/p_{t1}) > 0\\). Only total enthalpy (total temperature for calorically perfect gas) is conserved. Total pressure recovery at M=2: \\(p_{t2}/p_{t1} \\approx 0.72\\).",
- companies:['Lockheed Martin','SpaceX'],stages:['Technical Interview'],recentlyAsked:false,xpReward:15},
-
-{id:'aero-tf-003',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'easy',type:'true_false',
- statement:"Increasing wing aspect ratio reduces induced drag for a fixed lift coefficient.",
- isTrue:true,
- explanation:"TRUE. $$C_{D_i} = \\frac{C_L^2}{\\pi e AR}$$ Since \\(C_{D_i} \\propto 1/AR\\), increasing AR directly reduces induced drag. High-AR wings on gliders (AR≈20-30) and long-range airliners (777X: AR≈10) exploit this principle.",
- companies:['Boeing','NASA'],stages:['Phone Screen'],recentlyAsked:false,xpReward:10},
-
-{id:'aero-mt-001',topic:'aerodynamics',subtopic:'lift_drag',difficulty:'medium',type:'match',
- instruction:"Match each aerodynamic drag component to its physical mechanism:",
- pairs:[
-  {leftId:'A',left:'Skin friction drag', rightId:'1',right:'Viscous shear stress on wetted surface'},
-  {leftId:'B',left:'Pressure (form) drag',rightId:'2',right:'Low-pressure wake behind separated flow'},
-  {leftId:'C',left:'Induced drag',        rightId:'3',right:'Energy lost to wingtip vortex formation'},
-  {leftId:'D',left:'Wave drag',           rightId:'4',right:'Shock waves above critical Mach number'}
- ],
- explanation:"Drag polar: $$C_D = C_{D_0} + \\frac{C_L^2}{\\pi e AR}$$ where \\(C_{D_0}\\)= parasite drag (friction+form) and the second term = induced drag. Wave drag appears only above \\(M_{cr}\\).",
- companies:['Boeing','Lockheed Martin'],stages:['Technical Interview'],recentlyAsked:false,xpReward:20},
 
 // ---- STRUCTURES (13) ----
 {id:'strc-mc-001',topic:'structures',subtopic:'stress',difficulty:'easy',type:'multiple_choice',
@@ -765,11 +670,10 @@ const QUESTIONS=[
 // === PROGRESS STATE ===
 const STORE_KEY='aeroprepProgress';
 const DEFAULT_PROGRESS=()=>({
-  version:2,xp:0,level:1,streak:0,longestStreak:0,lastStudyDate:null,
-  totalSessions:0,totalAnswered:0,totalCorrect:0,wrongStreak:0,
-  hardCorrect:0,speedSession:{count:0,start:0},
-  topics:Object.fromEntries(Object.keys(TOPICS).map(k=>[k,{unlocked:TOPICS[k].unlockAt<=1,xp:0,answered:0,correct:0,sessions:0,lastStudied:null}])),
-  questions:{},companies:[],achievements:[],settings:{animations:true,dailyGoal:10},
+  version:3,streak:0,longestStreak:0,lastStudyDate:null,
+  totalSessions:0,totalAnswered:0,totalCorrect:0,
+  topics:Object.fromEntries(Object.keys(TOPICS).map(k=>[k,{unlocked:true,answered:0,correct:0,sessions:0,lastStudied:null}])),
+  questions:{},companies:[],achievements:[],settings:{dailyGoal:10},
 });
 let P=DEFAULT_PROGRESS();
 function loadP(){try{const s=localStorage.getItem(STORE_KEY);if(s)P={...DEFAULT_PROGRESS(),...JSON.parse(s)};}catch(e){}}
@@ -777,21 +681,6 @@ function saveP(){try{localStorage.setItem(STORE_KEY,JSON.stringify(P));}catch(e)
 function getQ(id){return P.questions[id]||(P.questions[id]={timesAnswered:0,timesCorrect:0,masteryLevel:0,lastAnswered:null}),P.questions[id];}
 
 // === GAMIFICATION ===
-function getLevel(xp){let l=1;for(let i=1;i<LEVEL_THRESHOLDS.length;i++){if(xp>=LEVEL_THRESHOLDS[i])l=i+1;}return l;}
-function xpForLevel(l){return LEVEL_THRESHOLDS[Math.min(l-1,LEVEL_THRESHOLDS.length-1)]||0;}
-function xpForNext(l){return LEVEL_THRESHOLDS[Math.min(l,LEVEL_THRESHOLDS.length-1)]||LEVEL_THRESHOLDS[LEVEL_THRESHOLDS.length-1];}
-function streakMultiplier(){const s=P.streak;if(s>=30)return 2.0;if(s>=14)return 1.5;if(s>=7)return 1.25;if(s>=3)return 1.1;return 1.0;}
-function awardXP(base,source){
-  const mult=streakMultiplier();
-  const earned=Math.round(base*mult);
-  const prevLevel=P.level;
-  P.xp+=earned;
-  P.level=getLevel(P.xp);
-  if(P.level>prevLevel)showLevelUp(P.level);
-  showXPToast(`+${earned} XP`+(mult>1?` (${mult}x)`:''));
-  updateHeader();
-  return earned;
-}
 function updateStreak(){
   const today=new Date().toISOString().slice(0,10);
   if(P.lastStudyDate===today)return;
@@ -801,9 +690,6 @@ function updateStreak(){
   P.lastStudyDate=today;
   checkAchievements();
 }
-function unlockTopics(){
-  Object.values(TOPICS).forEach(t=>{if(!P.topics[t.id].unlocked&&P.level>=t.unlockAt){P.topics[t.id].unlocked=true;}});
-}
 function checkAchievements(){
   const earn=id=>{if(!P.achievements.includes(id)){P.achievements.push(id);const a=ACHIEVEMENTS.find(x=>x.id===id);if(a)showAchToast(a);}};
   if(P.totalAnswered>=1)earn('first_q');
@@ -811,7 +697,6 @@ function checkAchievements(){
   if(P.streak>=3)earn('streak_3');
   if(P.streak>=7)earn('streak_7');
   if(P.streak>=30)earn('streak_30');
-  if(P.hardCorrect>=50)earn('hard_50');
   if(P.totalAnswered>=100)earn('q100');
   if(P.totalAnswered>=500)earn('q500');
   if(Object.keys(COMPANIES).every(c=>P.companies.includes(c)))earn('all_cos');
@@ -839,7 +724,7 @@ function startSession(topicId,mode){
   const seen=new Set();
   const qs=[];
   for(const q of weighted){if(!seen.has(q.id)&&qs.length<15){seen.add(q.id);qs.push(q);}}
-  sess={topicId,mode,questions:qs,idx:0,correct:0,wrong:0,xpEarned:0,startTime:Date.now(),
+  sess={topicId,mode,questions:qs,idx:0,correct:0,wrong:0,startTime:Date.now(),
         matchState:null,fcFlipped:false};
   P.topics[topicId].sessions++;
   navigate('#study');
@@ -859,15 +744,9 @@ function onAnswer(isCorrect,xpBase){
     sess.correct++;
     P.totalCorrect++;
     P.topics[sess.topicId].correct++;
-    if(q.difficulty==='hard')P.hardCorrect++;
-    P.wrongStreak=0;
-    const earned=awardXP(xpBase||q.xpReward||10,'answer');
-    sess.xpEarned+=earned;
   }else{
     qd.masteryLevel=Math.max(0,qd.masteryLevel-1);
     sess.wrong++;
-    P.wrongStreak++;
-    if(P.wrongStreak>=3){P.wrongStreak=0;}
   }
   checkAchievements();
   saveP();
@@ -884,10 +763,6 @@ function endSession(){
   P.totalSessions++;
   P.topics[sess.topicId].lastStudied=new Date().toISOString().slice(0,10);
   if(sess.correct===sess.questions.length&&sess.questions.length>=10)checkAchievements();
-  const bonus=sess.correct===sess.questions.length&&sess.questions.length>=5?25:20;
-  awardXP(bonus,'session');
-  sess.xpEarned+=bonus;
-  unlockTopics();
   saveP();
   renderComplete(pct);
 }
@@ -922,24 +797,25 @@ function renderHome(){
     const td=P.topics[t.id];
     const pct=td.answered>0?Math.min(100,Math.round(100*td.correct/td.answered)):0;
     const locked=!td.unlocked;
-    return `<div class="topic-card${locked?' locked':''}" ${locked?'':`onclick="navigate('#topic/${t.id}')"`}>
+    return `<div class="topic-card" onclick="navigate('#topic/${t.id}')">
       <div class="tc-icon">${t.icon}</div>
       <div class="tc-name">${t.name}</div>
-      <div class="tc-bar-track"><div class="tc-bar-fill" style="width:${locked?0:pct}%"></div></div>
-      <div class="tc-meta">${locked?`🔒 Unlocks at Level ${t.unlockAt}`:`${td.answered} answered · ${pct}% accuracy`}</div>
+      <div class="tc-bar-track"><div class="tc-bar-fill" style="width:${pct}%"></div></div>
+      <div class="tc-meta">${td.answered} answered · ${pct}% accuracy</div>
     </div>`;
   }).join('');
   const dailyDone=P.settings.dailyGoal<=0;
+  const overallAcc=P.totalAnswered>0?Math.round(100*P.totalCorrect/P.totalAnswered):0;
   set('app-content',`
     <div class="stats-band">
       <div class="stat-card"><div class="stat-num">${P.streak}</div><div class="stat-lbl">Day Streak 🔥</div></div>
-      <div class="stat-card"><div class="stat-num">${P.level}</div><div class="stat-lbl">Level ⭐</div></div>
-      <div class="stat-card"><div class="stat-num">${P.totalAnswered}</div><div class="stat-lbl">Questions</div></div>
+      <div class="stat-card"><div class="stat-num">${P.totalAnswered}</div><div class="stat-lbl">Answered</div></div>
+      <div class="stat-card"><div class="stat-num">${overallAcc}%</div><div class="stat-lbl">Accuracy</div></div>
     </div>
     <div class="daily-card" onclick="navigate('#topics')">
-      <div class="daily-badge">Daily Challenge</div>
+      <div class="daily-badge">Study Session</div>
       <div class="card-title">Pick a topic and study today</div>
-      <div class="card-sub">${P.settings.dailyGoal} questions goal · ${P.xp} XP earned today</div>
+      <div class="card-sub">${P.totalSessions} sessions completed</div>
     </div>
     <div class="section-title">Topics</div>
     <div class="topic-grid">${topicCards}</div>
@@ -949,13 +825,12 @@ function renderHome(){
 function renderTopics(){
   const cards=Object.values(TOPICS).map(t=>{
     const td=P.topics[t.id];
-    const locked=!td.unlocked;
     const pct=td.answered>0?Math.min(100,Math.round(100*td.correct/td.answered)):0;
-    return `<div class="topic-card${locked?' locked':''}" ${locked?'':`onclick="navigate('#topic/${t.id}')"`}>
+    return `<div class="topic-card" onclick="navigate('#topic/${t.id}')">
       <div class="tc-icon">${t.icon}</div>
       <div class="tc-name">${t.name}</div>
-      <div class="tc-bar-track"><div class="tc-bar-fill" style="width:${locked?0:pct}%"></div></div>
-      <div class="tc-meta">${locked?`🔒 Level ${t.unlockAt} required`:`${td.answered} answered · ${td.sessions} sessions`}</div>
+      <div class="tc-bar-track"><div class="tc-bar-fill" style="width:${pct}%"></div></div>
+      <div class="tc-meta">${td.answered} answered · ${td.sessions} sessions</div>
     </div>`;
   }).join('');
   set('app-content',`<div class="section-title">All Topics</div><div class="topic-grid">${cards}</div>`);
@@ -965,7 +840,6 @@ function renderTopicDetail(topicId){
   const t=TOPICS[topicId];
   if(!t){navigate('#topics');return;}
   const td=P.topics[topicId];
-  if(!td.unlocked){navigate('#topics');return;}
   const qs=QUESTIONS.filter(q=>q.topic===topicId);
   const mc=qs.filter(q=>q.type==='multiple_choice').length;
   const tf=qs.filter(q=>q.type==='true_false').length;
@@ -1163,14 +1037,13 @@ function renderComplete(pct){
       <div class="xp-breakdown">
         <div class="xp-row"><span>Questions Answered</span><span>${sess?sess.questions.length:0}</span></div>
         <div class="xp-row"><span>Correct</span><span>${sess?sess.correct:0}</span></div>
-        <div class="xp-row"><span>XP Earned</span><span style="color:var(--accent)">+${sess?sess.xpEarned:0}</span></div>
-        <div class="xp-row"><span>Total XP</span><span>${P.xp}</span></div>
+        <div class="xp-row"><span>Overall Accuracy</span><span>${P.totalAnswered>0?Math.round(100*P.totalCorrect/P.totalAnswered):0}%</span></div>
       </div>
       ${wrongOnes.length?`<div style="width:100%;max-width:400px"><div class="section-title">Review These</div>
       ${wrongOnes.slice(0,3).map(q=>`<div class="q-row"><div class="q-row-text">${esc(q.type==='flashcard'?q.front:q.type==='true_false'?q.statement:q.question)}</div></div>`).join('')}
       </div>`:''}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:400px">
-        <button class="btn btn-secondary btn-full" onclick="startSession('${sess?sess.topicId:'aerodynamics'}','${sess?sess.mode:'learn'}')">Study Again</button>
+        <button class="btn btn-secondary btn-full" onclick="startSession('${sess?sess.topicId:'structures'}','${sess?sess.mode:'learn'}')">Study Again</button>
         <button class="btn btn-primary btn-full" onclick="sess=null;navigate('#home')">Home</button>
       </div>
     </div>
@@ -1227,9 +1100,6 @@ function renderAchievements(){
 }
 
 function renderProfile(){
-  const nextXP=xpForNext(P.level);
-  const curXP=xpForLevel(P.level);
-  const pct=nextXP>curXP?Math.round(100*(P.xp-curXP)/(nextXP-curXP)):100;
   const accBars=Object.values(TOPICS).map(t=>{
     const td=P.topics[t.id];
     const p=td.answered>0?Math.min(100,Math.round(100*td.correct/td.answered)):0;
@@ -1239,21 +1109,20 @@ function renderProfile(){
       <div class="acc-pct">${p}%</div>
     </div>`;
   }).join('');
+  const acc=P.totalAnswered>0?Math.round(100*P.totalCorrect/P.totalAnswered):0;
   set('app-content',`
     <div class="profile-lvl">
       <div class="profile-avatar">🚀</div>
       <div>
-        <div class="profile-lvl-num">Level ${P.level}</div>
-        <div style="font-size:13px;color:var(--text-dim);margin-bottom:6px">${P.xp} total XP</div>
-        <div class="xp-track" style="width:200px"><div class="xp-fill" style="width:${pct}%"></div></div>
-        <div style="font-size:11px;color:var(--text-dim);margin-top:3px">${P.xp-curXP} / ${nextXP-curXP} XP to Level ${P.level+1}</div>
+        <div class="profile-lvl-num">${P.totalAnswered} Questions</div>
+        <div style="font-size:13px;color:var(--text-dim);margin-top:2px">${P.totalSessions} sessions · ${acc}% overall accuracy</div>
       </div>
     </div>
     <div class="card" style="margin-bottom:16px">
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;text-align:center">
         <div><div class="stat-num">${P.streak}</div><div style="font-size:11px;color:var(--text-dim)">Streak</div></div>
-        <div><div class="stat-num">${P.totalAnswered}</div><div style="font-size:11px;color:var(--text-dim)">Answered</div></div>
-        <div><div class="stat-num">${P.totalAnswered>0?Math.round(100*P.totalCorrect/P.totalAnswered):0}%</div><div style="font-size:11px;color:var(--text-dim)">Accuracy</div></div>
+        <div><div class="stat-num">${P.longestStreak}</div><div style="font-size:11px;color:var(--text-dim)">Best Streak</div></div>
+        <div><div class="stat-num">${acc}%</div><div style="font-size:11px;color:var(--text-dim)">Accuracy</div></div>
       </div>
     </div>
     <div class="section-title">Accuracy by Topic</div>
@@ -1318,14 +1187,12 @@ function renderMath(container){
 document.addEventListener('katex-ready',()=>{window.katexReady=true;renderMath(document.getElementById('app-content'));renderMath(document.getElementById('modal-body'));});
 
 function updateHeader(){
-  const curXP=xpForLevel(P.level);
-  const nextXP=xpForNext(P.level);
-  const pct=nextXP>curXP?Math.round(100*(P.xp-curXP)/(nextXP-curXP)):100;
+  const acc=P.totalAnswered>0?Math.round(100*P.totalCorrect/P.totalAnswered):0;
   set('app-header',`
-    <div class="hdr-logo">Aero<span>Prep</span></div>
-    <div class="hdr-xp">
-      <div class="xp-label"><span>Lvl ${P.level}</span><span>${P.xp} XP</span></div>
-      <div class="xp-track"><div class="xp-fill" style="width:${pct}%"></div></div>
+    <div class="hdr-logo">Aero<span>Study</span></div>
+    <div style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text-dim)">
+      <span style="color:var(--text)">${P.totalAnswered}</span> answered
+      · <span style="color:var(--ok)">${acc}%</span> accuracy
     </div>
     <div class="hdr-streak">🔥 ${P.streak}</div>
   `);
@@ -1348,7 +1215,6 @@ function renderNav(hash){
 // === BOOTSTRAP ===
 loadP();
 updateStreak();
-unlockTopics();
 updateHeader();
 renderNav(window.location.hash||'#home');
 router();
