@@ -2,8 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>AeroStudy — Aerospace Interview Prep</title>
+<meta name="description" content="Study tool for aerospace engineering technical interviews">
+<meta name="theme-color" content="#d97757">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AeroStudy">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" crossorigin="anonymous">
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" crossorigin="anonymous"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" crossorigin="anonymous"
@@ -161,6 +168,18 @@ button{font:inherit;cursor:pointer;border:none;background:none;color:inherit;tou
 @keyframes slide-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
 .anim-slide{animation:slide-in .25s var(--ease)}
 .katex{font-size:1.05em}.katex-display{margin:.6em 0;overflow-x:auto}
+@media(min-width:769px){
+  #app-content{padding:24px 32px}
+  .topic-grid{grid-template-columns:repeat(3,1fr)}
+  .ach-grid{grid-template-columns:repeat(3,1fr)}
+  .stats-band{gap:16px}
+  .stat-card{padding:18px}
+  .stat-num{font-size:30px}
+  .fc-card{min-height:300px}
+  .mc-question{font-size:17px;padding:24px}
+  .tf-statement{font-size:17px;padding:28px}
+  .complete-wrap{padding-top:32px}
+}
 @media(max-width:600px){
   .mode-grid{grid-template-columns:1fr 1fr}
   .modal-box{padding:16px;border-radius:12px 12px 0 0;max-height:90vh}
@@ -1326,6 +1345,7 @@ function renderNav(hash){
 loadP();
 updateStreak();
 updateHeader();
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});}
 renderNav(window.location.hash||'#home');
 router();
 </script>
