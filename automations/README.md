@@ -102,3 +102,30 @@ as approval.
   from `prompt.md`. A readable log streams into `runs/<run-id>.log`.
 - The same automation never runs twice at once. A schedule tick that finds it still
   running is skipped.
+
+## Running without the Multi-Claude server
+
+`run_automation.py` is a standalone runner. It fires automations directly — no browser,
+no FastAPI server, no localhost required:
+
+```bat
+# Run one automation now
+python run_automation.py my-slug
+
+# List all automations and show which are registered in Windows Task Scheduler
+python run_automation.py --list
+
+# Register all enabled schedules with Windows Task Scheduler (runs at boot, any time)
+python run_automation.py --sync-schedules
+
+# Remove all MultiClaude-* entries from Task Scheduler
+python run_automation.py --remove-schedules
+```
+
+Or click **Sync** in the Automations tab of the UI — it calls `--sync-schedules` for you.
+
+Task Scheduler fires `run_automation.py <slug> --trigger schedule` on each automation's
+configured schedule. Logs land in the same `runs/` folders, so they appear in the
+Multi-Claude UI when it is open later.
+
+A shared `.running.lock` file prevents both paths from firing the same automation at once.

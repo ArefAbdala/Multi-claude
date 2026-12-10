@@ -1180,7 +1180,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   </div>
   <div class="auto-main">
     <div class="auto-card auto-list-col">
-      <div class="auto-col-hdr"><span>Automations</span><button class="abtn small" onclick="autoNewBlank()" title="Create an empty automation and fill it in by hand">+ Blank</button></div>
+      <div class="auto-col-hdr"><span>Automations</span><button class="abtn small" onclick="autoNewBlank()" title="Create an empty automation and fill it in by hand">+ Blank</button><button class="abtn small" onclick="syncSchedules()" title="Register all enabled schedules with Windows Task Scheduler so they run without Multi-Claude open" id="auto-sync-btn">&#x1F5D3; Sync</button></div>
       <div id="auto-list"></div>
       <div class="auto-col-hdr" style="border-top:1px solid var(--border)"><span>Activity</span></div>
       <div class="auto-events" id="auto-events" style="border-top:none;padding-top:0"></div>
@@ -2895,6 +2895,25 @@ function autoNewBlank() {
 function autoEmptyDetail() {
   return '<div class="auto-detail-empty"><b>Pick an automation</b>' +
     '<span>Its settings, prompt, and run history show up here.</span></div>';
+}
+
+function syncSchedules() {
+  var btn = document.getElementById('auto-sync-btn');
+  btn.disabled = true;
+  btn.textContent = 'Syncing…';
+  apiJson('POST', '/api/automations/sync-schedules').then(function(d) {
+    btn.disabled = false;
+    btn.innerHTML = '&#x1F5D3; Sync';
+    if (d.ok) {
+      alert('Schedules synced!\n\n' + (d.output || 'Done.'));
+    } else {
+      alert('Sync result:\n\n' + (d.output || d.detail || 'Unknown error'));
+    }
+  }).catch(function(e) {
+    btn.disabled = false;
+    btn.innerHTML = '&#x1F5D3; Sync';
+    alert('Sync failed: ' + e.message);
+  });
 }
 
 // ── Live log tailing (used for runs and builder) ──────────────────────────────

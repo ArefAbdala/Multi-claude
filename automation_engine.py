@@ -322,9 +322,37 @@ def _prune_runs(slug: str) -> None:
                 pass
 
 
+def _lock_path(slug: str) -> Path:
+    """Shared lock file used by both the server and run_automation.py."""
+    try:
+        return _slug_dir(slug) / ".running.lock"
+    except HTTPException:
+        return AUTOMATIONS_DIR / slug / ".running.lock"
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
 def is_running(slug: str) -> bool:
     with _lock:
-        return any(r["slug"] == slug for r in _running.values())
+        if any(r["slug"] == slug for r in _running.values()):
+            return True
+    # Also check the lock file written by run_automation.py (standalone runner).
+    lp = _lock_path(slug)
+    if lp.exists():
+        try:
+            data = json.loads(lp.read_text(encoding="utf-8"))
+            if _pid_alive(data.get("pid", 0)):
+                return True
+            lp.unlink(missing_ok=True)   # stale lock
+        except Exception:
+            pass
+    return False
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
@@ -417,6 +445,13 @@ def _run_headless(slug: str, run_id: str, meta: dict, prompt: str, cmd: list[str
             entry = _running.setdefault(run_id, {"slug": slug, "stop_reason": None})
             entry["proc"] = proc
             stopped_early = entry.get("stop_reason") == "stopped"
+        # Write lock file so run_automation.py (standalone) can detect this run.
+        try:
+            lp = _lock_path(slug)
+            lp.write_text(json.dumps({"pid": os.getpid(), "run_id": run_id, "started": time.time()}),
+                          encoding="utf-8")
+        except Exception:
+            pass
         if stopped_early:
             _kill_tree(proc)
 
@@ -474,6 +509,10 @@ def _run_headless(slug: str, run_id: str, meta: dict, prompt: str, cmd: list[str
         _write_meta(slug, meta)
         _prune_runs(slug)
         _event("run_finished", slug, f"{run_id} {meta['status']}")
+        try:
+            _lock_path(slug).unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 def _launch(slug: str, run_id: str, *args) -> None:
@@ -748,6 +787,26 @@ async def create_automation(request: Request):
     cfg = dict(DEFAULTS, name=name, enabled=False, prompt="")
     write_config(slug, cfg)
     return {"slug": slug}
+
+
+@router.post("/api/automations/sync-schedules")
+async def _sync_schedules_route():
+    """Register all enabled scheduled automations with Windows Task Scheduler."""
+    if sys.platform != "win32":
+        return {"ok": False, "detail": "Windows Task Scheduler is only available on Windows."}
+    runner = Path(__file__).resolve().parent / "run_automation.py"
+    if not runner.exists():
+        raise HTTPException(status_code=500, detail="run_automation.py not found")
+    r = subprocess.run(
+        [sys.executable, str(runner), "--sync-schedules"],
+        capture_output=True, text=True,
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        timeout=30,
+    )
+    return {
+        "ok": r.returncode == 0,
+        "output": (r.stdout + r.stderr).strip(),
+    }
 
 
 @router.get("/api/automations/{slug}")
