@@ -44,6 +44,7 @@ GENERATED_DIR = AUTOMATIONS_DIR / ".generated"
 PANEL_INSTRUCTIONS_PATH = GENERATED_DIR / "panel_instructions.md"
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+SLUG_SEP = "--"   # separates repo-prefix from slug in compound slugs (e.g. asme-b31--check-standards)
 PERMISSION_MODES = ["bypassPermissions", "auto", "acceptEdits", "dontAsk", "plan"]
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 SCHEDULER_TICK_SECONDS = 15
@@ -88,10 +89,57 @@ def _event(kind: str, slug: str, detail: str = "") -> None:
 
 # ── Config / state files ──────────────────────────────────────────────────────
 
+def _repo_prefix(repo_name: str) -> str:
+    """Convert a repo folder name to a valid slug prefix (e.g. 'ASME-B31' → 'asme-b31')."""
+    return re.sub(r"[^a-z0-9]+", "-", repo_name.lower()).strip("-")[:30] or "ext"
+
+
+def _external_repo_dirs() -> list[Path]:
+    """Find sibling repo directories (next to Multi-Claude) that contain an automations/ folder."""
+    parent = ROOT.parent
+    if not parent.exists():
+        return []
+    return sorted(
+        d for d in parent.iterdir()
+        if d.is_dir() and d != ROOT and (d / "automations").is_dir()
+    )
+
+
 def _slug_dir(slug: str) -> Path:
-    if slug != BUILDER_SLUG and not SLUG_RE.match(slug):
+    if slug == BUILDER_SLUG:
+        return AUTOMATIONS_DIR / slug
+    if not SLUG_RE.match(slug):
         raise HTTPException(status_code=400, detail="Invalid automation id")
+    if SLUG_SEP in slug:
+        prefix, _, inner = slug.partition(SLUG_SEP)
+        if not SLUG_RE.match(inner):
+            raise HTTPException(status_code=400, detail="Invalid automation id")
+        for repo_dir in _external_repo_dirs():
+            if _repo_prefix(repo_dir.name) == prefix:
+                return repo_dir / "automations" / inner
+        raise HTTPException(status_code=404, detail=f"External repo '{prefix}' not found")
     return AUTOMATIONS_DIR / slug
+
+
+def _slug_base(slug: str) -> Path:
+    """Return the repo root for a slug — used to resolve relative cwd paths."""
+    if SLUG_SEP in slug:
+        prefix = slug.split(SLUG_SEP)[0]
+        for repo_dir in _external_repo_dirs():
+            if _repo_prefix(repo_dir.name) == prefix:
+                return repo_dir
+    return ROOT
+
+
+def _slug_repo_display(slug: str) -> Optional[str]:
+    """Return a human-readable repo name for external slugs, None for home slugs."""
+    if SLUG_SEP not in slug:
+        return None
+    prefix = slug.split(SLUG_SEP)[0]
+    for repo_dir in _external_repo_dirs():
+        if _repo_prefix(repo_dir.name) == prefix:
+            return repo_dir.name
+    return prefix
 
 
 def slugify(name: str) -> str:
@@ -104,18 +152,27 @@ def slugify(name: str) -> str:
 
 
 def list_slugs() -> list[str]:
-    if not AUTOMATIONS_DIR.exists():
-        return []
-    return sorted(
-        d.name for d in AUTOMATIONS_DIR.iterdir()
-        if d.is_dir() and SLUG_RE.match(d.name) and (d / "automation.json").exists()
-    )
+    slugs = []
+    if AUTOMATIONS_DIR.exists():
+        slugs += sorted(
+            d.name for d in AUTOMATIONS_DIR.iterdir()
+            if d.is_dir() and SLUG_RE.match(d.name) and (d / "automation.json").exists()
+        )
+    for repo_dir in _external_repo_dirs():
+        prefix = _repo_prefix(repo_dir.name)
+        ext_dir = repo_dir / "automations"
+        for d in sorted(ext_dir.iterdir()):
+            if d.is_dir() and SLUG_RE.match(d.name) and (d / "automation.json").exists():
+                compound = f"{prefix}{SLUG_SEP}{d.name}"
+                if SLUG_RE.match(compound):
+                    slugs.append(compound)
+    return slugs
 
 
-def _resolve_cwd(cwd: str) -> Path:
+def _resolve_cwd(cwd: str, base: Optional[Path] = None) -> Path:
     p = Path(os.path.expandvars(os.path.expanduser(cwd or ".")))
     if not p.is_absolute():
-        p = ROOT / p
+        p = (base or ROOT) / p
     return p.resolve()
 
 
@@ -145,7 +202,7 @@ def _validate(cfg: dict) -> list[str]:
     if tgt != "headless":
         if not (isinstance(tgt, dict) and isinstance(tgt.get("panel"), str) and tgt["panel"].strip()):
             errs.append('target must be "headless" or {"panel": "<panel name>"}')
-    elif not _resolve_cwd(cfg.get("cwd", ".")).is_dir():
+    elif not _resolve_cwd(cfg.get("cwd", "."), cfg.get("_base")).is_dir():
         errs.append(f"cwd does not exist: {cfg.get('cwd')}")
     to = cfg.get("timeout_minutes")
     if not isinstance(to, (int, float)) or to <= 0:
@@ -169,12 +226,14 @@ def read_config(slug: str) -> dict:
         raise HTTPException(status_code=404, detail="Automation not found")
     cfg = dict(DEFAULTS)
     cfg["name"] = slug
+    cfg["_base"] = _slug_base(slug)   # used by _validate/_resolve_cwd; stripped before writing
     errors = []
     try:
         raw = _loads_lenient(f.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError("automation.json must contain an object")
         cfg.update(raw)
+        cfg["_base"] = _slug_base(slug)   # restore after update() might have clobbered it
     except Exception as e:
         errors.append(f"automation.json: {e}")
     pf = d / "prompt.md"
@@ -192,7 +251,7 @@ def write_config(slug: str, cfg: dict) -> None:
     prompt = cfg.get("prompt", "")
     data = {k: cfg[k] for k in DEFAULTS if k in cfg}
     for k, v in cfg.items():           # keep unknown keys the user/Claude added
-        if k not in data and k not in ("prompt", "slug", "errors"):
+        if k not in data and k not in ("prompt", "slug", "errors", "_base"):
             data[k] = v
     (d / "automation.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     (d / "prompt.md").write_text(prompt if prompt.endswith("\n") or not prompt else prompt + "\n",
@@ -568,6 +627,7 @@ async def scheduler_loop() -> None:
 
 def _builder_prompt(request: str) -> str:
     existing = ", ".join(list_slugs()) or "(none yet)"
+    ext_repos = ", ".join(d.name for d in _external_repo_dirs()) or "(none yet)"
     return f"""You are the automation builder for Multi-Claude Terminal.
 
 The user wants this set up as an automation:
@@ -578,19 +638,26 @@ The user wants this set up as an automation:
 Your job is to DEFINE the automation, not to perform the task now.
 
 1. Read {README_PATH} — it is the exact file format and rules.
-2. Existing automations (folders in {AUTOMATIONS_DIR}): {existing}.
-   If the request clearly refers to changing one of those, edit it in place. Otherwise create a new folder.
-3. Create {AUTOMATIONS_DIR}\\<slug>\\automation.json and prompt.md exactly as the README describes.
-   - Find the right working directory. The user's other projects are probably folders next to {ROOT}
-     (look in {ROOT.parent}). Read what you need there (README, package files, scripts) so the prompt is concrete.
-   - prompt.md is read by a future headless Claude with no memory of this conversation: state the goal, the
-     steps, how to verify success, and what to report at the end in a short summary.
-   - Pick high_impact per the README (true for anything that pushes, deploys, deletes, sends messages, spends
-     money, or touches things outside its working directory); otherwise run unattended with bypassPermissions.
-   - Only set a schedule if the request implies one; otherwise leave it null (run on demand).
-4. Do not write anywhere except inside {AUTOMATIONS_DIR}. Do not run the task.
-5. Finish with a short summary: the slug, what it will do, its schedule, its permission mode, and any
-   assumptions you made that the user should check.
+2. Existing automations: {existing}.
+   If the request clearly refers to changing one of those, edit it in place. Otherwise create a new one.
+3. Decide WHERE the automation lives:
+   - If the task clearly belongs to a specific project repo, create it in that repo's automations/ folder:
+     {ROOT.parent}\\<repo-name>\\automations\\<slug>\\automation.json + prompt.md
+     The app auto-discovers any repo under {ROOT.parent} that has an automations/ subfolder.
+     Repos already discovered: {ext_repos}
+   - Otherwise create it in the central folder: {AUTOMATIONS_DIR}\\<slug>\\
+   Either location uses the exact same format (see README).
+4. Write the files:
+   - Find the right working directory. Read what you need in the target project (README, package files,
+     scripts) so the prompt is concrete.
+   - prompt.md is read by a future headless Claude with no memory of this conversation: state the goal,
+     the steps, how to verify success, and what to report at the end in a short summary.
+   - Pick high_impact per the README (true for anything that pushes, deploys, deletes, sends messages,
+     spends money, or touches things outside its working directory).
+   - Only set a schedule if the request implies one; otherwise leave it null.
+5. Do not run the task.
+6. Finish with a short summary: the slug, where the files live, what it will do, its schedule, its
+   permission mode, and any assumptions you made that the user should check.
 """
 
 
@@ -602,7 +669,7 @@ async def build_automation(request: Request):
         raise HTTPException(status_code=400, detail="request required")
     model = str(body.get("model") or "sonnet")
     run_id = _new_run_id()
-    before = {s: (AUTOMATIONS_DIR / s / "automation.json").stat().st_mtime for s in list_slugs()}
+    before = {s: _slug_dir(s).joinpath("automation.json").stat().st_mtime for s in list_slugs()}
     meta = {"id": run_id, "slug": BUILDER_SLUG, "trigger": "builder", "status": "running",
             "started": time.time(), "finished": None, "model": model, "request": text,
             "permission_mode": "acceptEdits"}
@@ -618,7 +685,7 @@ async def build_automation(request: Request):
     def on_done(m: dict) -> None:
         changed = [s for s in list_slugs()
                    if s not in before
-                   or (AUTOMATIONS_DIR / s / "automation.json").stat().st_mtime != before[s]]
+                   or _slug_dir(s).joinpath("automation.json").stat().st_mtime != before[s]]
         m["created"] = changed
 
     _launch(BUILDER_SLUG, run_id, meta, _builder_prompt(text), cmd, ROOT, 15 * 60, on_done)
@@ -650,6 +717,7 @@ def _summary(slug: str) -> dict:
         "pending_approval": state.get("pending"),
         "next_run": next_run_time(cfg, state),
         "last_run": runs[0] if runs else None,
+        "repo": _slug_repo_display(slug),
     }
 
 
@@ -687,7 +755,7 @@ async def get_automation(slug: str):
     cfg = read_config(slug)
     out = _summary(slug)
     out["config"] = {k: cfg.get(k) for k in list(DEFAULTS) + ["prompt"]}
-    out["resolved_cwd"] = str(_resolve_cwd(cfg.get("cwd", ".")))
+    out["resolved_cwd"] = str(_resolve_cwd(cfg.get("cwd", "."), cfg.get("_base")))
     out["runs"] = list_runs(slug, 30)
     out["path"] = str(_slug_dir(slug))
     return out
@@ -776,6 +844,7 @@ async def stop_automation_run(slug: str, run_id: str):
 
 def _write_panel_instructions() -> None:
     GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    ext_repos = ", ".join(d.name for d in _external_repo_dirs()) or "(none yet)"
     PANEL_INSTRUCTIONS_PATH.write_text(f"""# Multi-Claude automations
 
 This session runs inside Multi-Claude Terminal, which has an automation system
@@ -784,17 +853,21 @@ This session runs inside Multi-Claude Terminal, which has an automation system
 basis, do NOT perform the task now. Define an automation instead:
 
 1. Read {README_PATH} for the exact format and rules.
-2. Create {AUTOMATIONS_DIR}\\<slug>\\automation.json and prompt.md
-   (slug = lowercase-with-dashes; do not reuse an existing folder unless asked to change it).
+2. Decide where the automation lives:
+   - If the task clearly belongs to a specific project, create it in THAT repo's automations/ folder:
+     {ROOT.parent}\\<repo-name>\\automations\\<slug>\\  (the app auto-discovers it)
+     Project repos currently discovered: {ext_repos}
+   - Otherwise use the central folder: {AUTOMATIONS_DIR}\\<slug>\\
+   Both use the same automation.json + prompt.md format.
 3. Write prompt.md as complete standalone instructions for a future headless Claude
    with no memory of this conversation. Use this session's working directory as `cwd`
    unless the user says otherwise. Write paths with forward slashes (C:/Users/...) so the
    JSON stays valid, and validate it after writing:
    python -c "import json,sys; json.load(open(sys.argv[1]))" <path to automation.json>
-4. Tell the user the automation's name, schedule, and permission mode, and that it now
-   appears in the Automations tab where they can run, edit, or approve it.
+4. Tell the user the automation's name, schedule, permission mode, and where the files live,
+   and that it now appears in the Automations tab where they can run, edit, or approve it.
 
-Only write inside {AUTOMATIONS_DIR} for this. The server picks new automations up automatically.
+The server picks up new automations automatically from both locations.
 """, encoding="utf-8")
 
 

@@ -1063,6 +1063,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .pill.off { background: var(--surface3); border-color: var(--border-strong); color: var(--text-dim); }
   .tag { font-size: 10.5px; padding: 1px 7px; border-radius: 5px; background: var(--surface3); color: var(--text-dim); }
   .tag.hi { background: rgba(251,191,36,0.12); color: var(--warn); }
+  .tag.repo { background: rgba(122,162,247,0.12); color: #7aa2f7; }
 
   .auto-detail-col { min-height: 0; overflow-y: auto; padding: 16px 18px 20px; }
   .auto-detail-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-dim); font-size: 13px; text-align: center; padding: 30px; }
@@ -2621,6 +2622,7 @@ function renderAutoList() {
     if (a.next_run) sub.push('<span>· next ' + esc(fmtWhen(a.next_run)) + '</span>');
     if (a.target && a.target.panel) sub.push('<span class="tag">→ ' + esc(a.target.panel) + '</span>');
     if (a.high_impact) sub.push('<span class="tag hi">high impact</span>');
+    if (a.repo) sub.push('<span class="tag repo">' + esc(a.repo) + '</span>');
     return '<div class="auto-item' + (a.slug === autoState.selected ? ' selected' : '') + '" data-slug="' + esc(a.slug) + '">' +
       '<div class="ai-top"><span class="ai-name">' + esc(a.name) + '</span>' + autoPill(a) + '</div>' +
       '<div class="ai-sub">' + sub.join('') + '</div></div>';

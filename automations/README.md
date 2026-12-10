@@ -1,15 +1,41 @@
 # Automations
 
-Each automation is one folder here, picked up automatically by Multi-Claude Terminal
-(the **Automations** tab). Nothing needs registering. Drop a folder in, and it shows up.
+Automations live in **two places** — both are picked up automatically by Multi-Claude Terminal
+(the **Automations** tab). Nothing needs registering.
 
+**Central (this repo):**
 ```
-automations/
-  <slug>/                 lowercase-with-dashes, e.g. nightly-test-run
-    automation.json       settings (below)
-    prompt.md             what Claude should do on every run
-    runs/                 run logs + metadata        (git-ignored, written by the server)
-    .state.json           scheduler bookkeeping      (git-ignored, written by the server)
+Multi-Claude/automations/
+  <slug>/
+    automation.json
+    prompt.md
+```
+
+**Per-project (any sibling repo):**
+```
+../SomeOtherRepo/automations/
+  <slug>/
+    automation.json
+    prompt.md
+```
+The app scans every sibling directory (next to Multi-Claude) that contains an `automations/`
+subfolder. Automations from other repos appear with their repo name as a blue tag in the UI.
+Their slugs are prefixed automatically (`reponame--slug`).
+
+Each automation folder contains:
+```
+  automation.json       settings (below)
+  prompt.md             what Claude should do on every run
+  runs/                 run logs + metadata        (git-ignored, written by the server)
+  .state.json           scheduler bookkeeping      (git-ignored, written by the server)
+```
+
+**Add to your .gitignore** in any project repo that gets an `automations/` folder:
+```
+automations/*/runs/
+automations/*/.state.json
+automations/_builder/
+automations/.generated/
 ```
 
 ## automation.json
@@ -34,7 +60,7 @@ automations/
 | `name` | Display name. |
 | `description` | One or two sentences: what it does and any assumptions. |
 | `enabled` | `false` pauses the schedule (manual **Run now** still works). |
-| `cwd` | Working directory for the run. Absolute, or relative to this project. Default `"."`. Use forward slashes (`C:/Users/...`) so the JSON stays valid. |
+| `cwd` | Working directory for the run. Absolute path, or relative to the repo the automation lives in. Default `"."`. Use forward slashes (`C:/Users/...`) so the JSON stays valid. |
 | `model` | `sonnet` (default), `opus`, `haiku`, or a full model id. |
 | `permission_mode` | `bypassPermissions` (fully unattended, the default), `auto`, `acceptEdits`, `dontAsk`, or `plan`. |
 | `high_impact` | `true` means scheduled runs wait for **Approve** in the UI instead of running on their own. |
