@@ -1,0 +1,12 @@
+{
+  "name": "Weekday repo summary",
+  "description": "Every weekday at 9am, summarizes uncommitted changes and the last 3 commits in the home (Multi-Claude) repo. Read-only.",
+  "enabled": false,
+  "cwd": "C:\\Users\\arefa\\Documents\\GitHub\\home",
+  "model": "sonnet",
+  "permission_mode": "bypassPermissions",
+  "high_impact": false,
+  "schedule": { "daily_at": "09:00", "days": ["mon", "tue", "wed", "thu", "fri"] },
+  "target": "headless",
+  "timeout_minutes": 10
+}

@@ -3,3 +3,9 @@ __pycache__/
 .claude/settings.local.json
 .env
 .env.*
+
+# Automation run output (definitions in automations/<slug>/ are committed)
+automations/*/runs/
+automations/*/.state.json
+automations/_builder/
+automations/.generated/

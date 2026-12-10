@@ -20,15 +20,32 @@ import threading
 import time
 from pathlib import Path
 
+import contextlib
+
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from winpty import PtyProcess
 
+import automation_engine
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 log = logging.getLogger("multi_claude")
 
-app = FastAPI()
+
+@contextlib.asynccontextmanager
+async def _lifespan(_app):
+    tasks = [asyncio.create_task(automation_engine.scheduler_loop()),
+             asyncio.create_task(_queue_pump())]
+    try:
+        yield
+    finally:
+        for t in tasks:
+            t.cancel()
+
+
+app = FastAPI(lifespan=_lifespan)
+app.include_router(automation_engine.router)
 
 CLAUDE_CLI = shutil.which("claude")
 _server_start = time.time()
@@ -48,6 +65,125 @@ _ANSI_RE = re.compile(r'\x1b(?:\[[0-9;]*[A-Za-z]|\][^\x07]*[\x07\x1b\\]|[^@-_][@
 def _log_event(kind: str, detail: str) -> None:
     _event_log.append({"t": time.time(), "kind": kind, "detail": detail})
     log.info("[%s] %s", kind, detail)
+
+
+# ── Prompt queues for live panels ─────────────────────────────────────────────
+#
+# Each panel can hold a queue of prompts. The pump types the next one into the
+# PTY once the session has been quiet for QUEUE_IDLE_SECONDS (Claude's TUI
+# redraws constantly while it works), and pauses while a permission prompt is
+# on screen so queued text is never typed into an approval dialog.
+
+QUEUE_IDLE_SECONDS = 6.0
+_panel_last_output: dict[str, float] = {}
+_panel_queues: dict[str, collections.deque] = {}
+_panel_last_sent: dict[str, float] = {}
+_PERMISSION_HINTS = ("Do you want to", "❯ 1. Yes", "Allow this", "(y/n)")
+
+
+def _queue_state(panel_id: str) -> str:
+    q = _panel_queues.get(panel_id)
+    if not q:
+        return "empty"
+    buf = list(_panel_buffers.get(panel_id, ()))[-12:]
+    if any(h in line for line in buf for h in _PERMISSION_HINTS):
+        return "waiting_permission"
+    now = time.time()
+    if now - _panel_last_output.get(panel_id, 0) < QUEUE_IDLE_SECONDS:
+        return "busy"
+    if now - _panel_last_sent.get(panel_id, 0) < QUEUE_IDLE_SECONDS + 2:
+        return "busy"
+    return "ready"
+
+
+def _type_into_pty(pty_proc, text: str) -> None:
+    """Submit a prompt: bracketed paste keeps multi-line text as one message."""
+    pty_proc.write("\x1b[200~" + text.replace("\r\n", "\n") + "\x1b[201~")
+    time.sleep(0.4)
+    pty_proc.write("\r")
+
+
+async def _queue_pump() -> None:
+    while True:
+        await asyncio.sleep(1.0)
+        try:
+            with _state_lock:
+                ids = [pid for pid, q in _panel_queues.items() if q]
+            for pid in ids:
+                if _queue_state(pid) != "ready":
+                    continue
+                with _state_lock:
+                    info = _active_ptys.get(pid)
+                    q = _panel_queues.get(pid)
+                    item = q.popleft() if (info and q) else None
+                if not item:
+                    continue
+                pty_proc = info.get("pty")
+                if not pty_proc or not pty_proc.isalive():
+                    continue
+                _panel_last_sent[pid] = time.time()
+                await asyncio.to_thread(_type_into_pty, pty_proc, item["text"])
+                _log_event("queue_sent", f"{info.get('name')}: {item['text'][:60]!r} ({item['source']})")
+        except Exception as exc:
+            log.warning("queue pump error: %s", exc)
+
+
+def _enqueue(panel_id: str, text: str, source: str) -> dict:
+    item = {"id": os.urandom(4).hex(), "text": text, "source": source, "added": time.time()}
+    with _state_lock:
+        _panel_queues.setdefault(panel_id, collections.deque()).append(item)
+    return item
+
+
+def enqueue_for_panel_name(name: str, text: str, source: str):
+    """Used by automations with target {"panel": name}. Returns panel id or None."""
+    with _state_lock:
+        for pid, info in _active_ptys.items():
+            if info.get("name", "").strip().lower() == name.strip().lower():
+                pty_proc = info.get("pty")
+                if pty_proc and pty_proc.isalive():
+                    break
+        else:
+            return None
+    _enqueue(pid, text, "automation:" + source)
+    return pid
+
+
+automation_engine.configure(CLAUDE_CLI, enqueue_for_panel_name)
+
+
+@app.get("/api/queues")
+async def get_queues():
+    with _state_lock:
+        ids = list(_active_ptys)
+        out = {pid: {"items": list(_panel_queues.get(pid, ())), "state": _queue_state(pid)} for pid in ids}
+    return {"queues": out}
+
+
+@app.post("/api/panels/{panel_id}/queue")
+async def queue_add(panel_id: str, request: Request):
+    body = await request.json()
+    texts = body.get("texts") or ([body["text"]] if body.get("text") else [])
+    texts = [str(t).strip() for t in texts if str(t).strip()]
+    if not texts:
+        raise HTTPException(status_code=400, detail="text required")
+    with _state_lock:
+        if panel_id not in _active_ptys:
+            raise HTTPException(status_code=404, detail="Panel not found")
+    items = [_enqueue(panel_id, t, "user") for t in texts]
+    return {"items": items}
+
+
+@app.delete("/api/panels/{panel_id}/queue")
+async def queue_clear(panel_id: str, item_id: str = ""):
+    with _state_lock:
+        q = _panel_queues.get(panel_id)
+        if q is not None:
+            if item_id:
+                _panel_queues[panel_id] = collections.deque(i for i in q if i["id"] != item_id)
+            else:
+                q.clear()
+    return {"ok": True}
 
 
 @app.get("/")
@@ -242,6 +378,9 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
     env.pop("CLAUDECODE", None)
 
     cmd = [CLAUDE_CLI, "--model", model] + extra_flags
+    # Teach the session how to create automations ("do this in automation")
+    if "--append-system-prompt-file" not in extra_flags and "--append-system-prompt" not in extra_flags:
+        cmd += automation_engine.panel_spawn_flags()
 
     try:
         pty = PtyProcess.spawn(
@@ -278,6 +417,7 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
                 try:
                     data = pty.read(4096)
                     if data:
+                        _panel_last_output[panel_id] = time.time()
                         asyncio.run_coroutine_threadsafe(
                             websocket.send_bytes(
                                 data.encode("utf-8", errors="replace")
@@ -353,6 +493,9 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
         with _state_lock:
             _active_ptys.pop(panel_id, None)
             _panel_buffers.pop(panel_id, None)
+            _panel_queues.pop(panel_id, None)
+            _panel_last_output.pop(panel_id, None)
+            _panel_last_sent.pop(panel_id, None)
         try:
             pty.terminate()
         except Exception:
@@ -823,6 +966,149 @@ HTML_PAGE = r"""<!DOCTYPE html>
     padding: 9px 12px; border-radius: 8px; font-size: 12px; margin-top: 12px;
     background: rgba(248,113,113,0.08); border: 1px solid rgba(248,113,113,0.3); color: #fecaca;
   }
+
+  /* ── View tabs ────────────────────────────────────────────── */
+  .view-tabs { display: flex; gap: 2px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 2px; margin-left: 14px; }
+  .view-tabs .vtab {
+    height: 24px !important; padding: 0 12px !important; border-radius: 7px !important;
+    background: transparent !important; border: 1px solid transparent !important; color: var(--text-dim) !important;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .view-tabs .vtab:hover { color: var(--text) !important; background: var(--surface2) !important; }
+  .view-tabs .vtab.active { background: var(--surface3) !important; color: var(--text) !important; border-color: var(--border-strong) !important; }
+  .vbadge { display: none; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+  .vbadge.show { display: inline-block; }
+  .vbadge.warn { background: var(--warn); color: #1d1405; }
+  .vbadge.run { background: var(--accent); color: #1d0f09; }
+  #header .title-wrap { display: flex; align-items: center; }
+
+  /* ── Panel queue ──────────────────────────────────────────── */
+  .q-btn { position: relative; }
+  .q-count { position: absolute; top: -3px; right: -4px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: var(--accent); color: #1d0f09; font-size: 9px; font-weight: 700; line-height: 14px; display: none; }
+  .q-count.show { display: block; }
+  .q-state { font-size: 12px; color: var(--text-dim); margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+  .q-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; max-height: 240px; overflow-y: auto; }
+  .q-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
+  .q-item .q-num { color: var(--text-dim); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .q-item .q-text { flex: 1; white-space: pre-wrap; word-break: break-word; max-height: 72px; overflow: hidden; }
+  .q-item .q-src { font-size: 10.5px; color: var(--accent-2); flex-shrink: 0; }
+  .q-item button { padding: 0 6px !important; border: none !important; background: transparent !important; color: var(--text-dim) !important; font-size: 15px !important; line-height: 1; }
+  .q-item button:hover { color: var(--err) !important; }
+  .q-empty { font-size: 12.5px; color: var(--text-dim); padding: 10px 0; }
+  .modal textarea, #automations-view textarea {
+    width: 100%; padding: 10px 13px; background: var(--bg); border: 1px solid var(--border-strong);
+    border-radius: var(--radius); color: var(--text); font-size: 13px; font-family: inherit; outline: none; resize: vertical;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .modal textarea:focus, #automations-view textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .check-row { display: flex !important; align-items: center; gap: 8px; font-size: 12.5px !important; color: var(--text-dim) !important; margin: 8px 0 0 !important; cursor: pointer; }
+
+  /* ── Automations view ─────────────────────────────────────── */
+  #automations-view {
+    display: none; flex: 1; min-height: 0; flex-direction: column; gap: 10px; padding: 12px; overflow: hidden;
+    background: radial-gradient(1200px 600px at 10% -10%, rgba(217,119,87,0.06), transparent 60%), var(--bg);
+  }
+  .auto-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  .auto-builder { padding: 14px 16px; flex-shrink: 0; }
+  .auto-builder-title { font-size: 14px; font-weight: 600; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .auto-builder-title .spark { color: var(--accent); }
+  .auto-builder textarea { min-height: 54px; max-height: 160px; }
+  .auto-builder-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+  .auto-builder-row .hint { flex: 1; font-size: 11.5px; color: var(--text-dim); }
+  .auto-builder-row .hint code, .auto-detail code { background: var(--surface3); padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+  .abtn {
+    height: 30px; padding: 0 14px; border: 1px solid var(--border-strong); background: var(--surface2); color: var(--text);
+    border-radius: 7px; cursor: pointer; font-size: 12.5px; font-family: inherit; white-space: nowrap;
+    transition: background .15s, border-color .15s, transform .08s;
+  }
+  .abtn:hover { background: var(--surface3); }
+  .abtn:active { transform: translateY(1px); }
+  .abtn:disabled { opacity: .45; cursor: default; }
+  .abtn.primary { background: linear-gradient(180deg, #e08664, var(--accent)); border-color: transparent; color: #1d0f09; font-weight: 600; }
+  .abtn.primary:hover { background: linear-gradient(180deg, #eb946f, #e08664); }
+  .abtn.danger:hover { background: rgba(248,113,113,0.14); border-color: rgba(248,113,113,0.4); color: #fca5a5; }
+  .abtn.small { height: 24px; padding: 0 9px; font-size: 11.5px; }
+  .abtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .build-box { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); overflow: hidden; }
+  .build-box-hdr { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 12.5px; border-bottom: 1px solid var(--border); }
+  .build-box-hdr .req { flex: 1; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .build-result { padding: 10px 12px; font-size: 12.5px; white-space: pre-wrap; line-height: 1.5; max-height: 96px; overflow-y: auto; border-top: 1px solid var(--border); }
+  .build-created { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 10px; }
+
+  .auto-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(250px, 320px) 1fr; gap: 10px; }
+  .auto-list-col { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .auto-col-hdr { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 8px; font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text-dim); }
+  #auto-list { flex: 1; overflow-y: auto; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 6px; }
+  .auto-item { padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface2); cursor: pointer; transition: border-color .15s, background .15s; }
+  .auto-item:hover { border-color: var(--border-strong); background: var(--surface3); }
+  .auto-item.selected { border-color: rgba(217,119,87,0.6); background: linear-gradient(90deg, rgba(217,119,87,0.12), transparent), var(--surface2); }
+  .auto-item .ai-top { display: flex; align-items: center; gap: 8px; }
+  .auto-item .ai-name { flex: 1; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .auto-item .ai-sub { font-size: 11.5px; color: var(--text-dim); margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .auto-empty { padding: 18px 14px; font-size: 12.5px; color: var(--text-dim); line-height: 1.6; }
+  .auto-dir { padding: 8px 12px; font-size: 10.5px; color: var(--text-dim); border-top: 1px solid var(--border); font-family: 'Cascadia Code', Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 2px 8px 2px 7px; border-radius: 999px; border: 1px solid transparent; flex-shrink: 0; white-space: nowrap; }
+  .pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.ok { background: rgba(74,222,128,0.1); border-color: rgba(74,222,128,0.25); color: var(--ok); }
+  .pill.err { background: rgba(248,113,113,0.1); border-color: rgba(248,113,113,0.3); color: var(--err); }
+  .pill.warn { background: rgba(251,191,36,0.1); border-color: rgba(251,191,36,0.3); color: var(--warn); }
+  .pill.run { background: var(--accent-soft); border-color: rgba(217,119,87,0.4); color: var(--accent-2); }
+  .pill.run::before { animation: pulse 1.2s ease-in-out infinite; }
+  .pill.off { background: var(--surface3); border-color: var(--border-strong); color: var(--text-dim); }
+  .tag { font-size: 10.5px; padding: 1px 7px; border-radius: 5px; background: var(--surface3); color: var(--text-dim); }
+  .tag.hi { background: rgba(251,191,36,0.12); color: var(--warn); }
+
+  .auto-detail-col { min-height: 0; overflow-y: auto; padding: 16px 18px 20px; }
+  .auto-detail-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-dim); font-size: 13px; text-align: center; padding: 30px; }
+  .auto-detail-empty b { color: var(--text); font-size: 15px; }
+  .ad-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .ad-head input { flex: 1; font-size: 17px; font-weight: 600; background: transparent; border: 1px solid transparent; border-radius: 7px; color: var(--text); padding: 4px 8px; margin-left: -8px; outline: none; font-family: inherit; }
+  .ad-head input:hover { border-color: var(--border); }
+  .ad-head input:focus { border-color: var(--accent); background: var(--bg); }
+  .ad-banner { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 9px; font-size: 12.5px; margin-bottom: 12px; }
+  .ad-banner .msg { flex: 1; }
+  .ad-banner.warn { background: rgba(251,191,36,0.08); border: 1px solid rgba(251,191,36,0.35); color: #fde68a; }
+  .ad-banner.err { background: rgba(248,113,113,0.08); border: 1px solid rgba(248,113,113,0.35); color: #fecaca; display: block; }
+  .ad-banner.err ul { margin: 4px 0 0 18px; }
+  .ad-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 14px; margin-bottom: 14px; }
+  .ad-field label, .ad-section-lbl { display: block; font-size: 11px; font-weight: 600; color: #b4b4c0; margin-bottom: 5px; letter-spacing: .02em; }
+  .ad-field input[type=text], .ad-field input[type=number], .ad-field input[type=time], .ad-field select {
+    width: 100%; height: 32px; padding: 0 10px; background: var(--bg); border: 1px solid var(--border-strong);
+    border-radius: 7px; color: var(--text); font-size: 12.5px; font-family: inherit; outline: none;
+  }
+  .ad-field input:focus, .ad-field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .ad-field .sub { font-size: 11px; color: var(--text-dim); margin-top: 4px; line-height: 1.45; }
+  .ad-field.wide { grid-column: 1 / -1; }
+  .ad-inline { display: flex; gap: 6px; align-items: center; }
+  .ad-days { display: flex; gap: 3px; margin-top: 6px; }
+  .ad-days label { margin: 0; display: inline-flex; }
+  .ad-days input { display: none; }
+  .ad-days span { font-size: 10.5px; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--border-strong); color: var(--text-dim); cursor: pointer; user-select: none; }
+  .ad-days input:checked + span { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-2); }
+  .ad-toggle { display: flex !important; align-items: center; gap: 8px; height: 32px; cursor: pointer; font-size: 12.5px !important; font-weight: 400 !important; color: var(--text) !important; }
+  .ad-toggle input { accent-color: var(--accent); width: 15px; height: 15px; }
+  #af-prompt { min-height: 200px; font-family: 'Cascadia Code', Consolas, monospace; font-size: 12.5px; line-height: 1.5; }
+  .ad-actions { display: flex; gap: 8px; align-items: center; margin: 12px 0 20px; }
+  .ad-actions .grow { flex: 1; }
+  .ad-actions .dirty { font-size: 11.5px; color: var(--warn); }
+
+  .runs-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 10px; }
+  .runs-table th { text-align: left; font-size: 10.5px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  .runs-table td { padding: 7px 8px; border-bottom: 1px solid #ffffff08; font-variant-numeric: tabular-nums; }
+  .runs-table tr.run-row { cursor: pointer; }
+  .runs-table tr.run-row:hover td { background: var(--surface2); }
+  .runs-table tr.run-row.sel td { background: var(--accent-soft); }
+  .run-view { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); overflow: hidden; }
+  .run-view-hdr { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
+  .run-view-hdr .grow { flex: 1; color: var(--text-dim); }
+  .log-pre { margin: 0; padding: 10px 12px; font-family: 'Cascadia Code', Consolas, monospace; font-size: 11.5px; line-height: 1.55; color: #d4d4dc; white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow-y: auto; }
+  .run-result { padding: 10px 12px; border-top: 1px solid var(--border); font-size: 12.5px; white-space: pre-wrap; line-height: 1.5; background: var(--surface); }
+  .auto-events { border-top: 1px solid var(--border); padding: 8px 12px; max-height: 120px; overflow-y: auto; font-size: 11px; color: var(--text-dim); }
+  .auto-events div { padding: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .auto-events b { color: var(--accent-2); font-weight: 600; }
+  @media (max-width: 860px) { .auto-main { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -836,8 +1122,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <div id="header">
-  <h1><span class="logo">&#x2733;</span>Multi-Claude <span class="sub">Terminal</span></h1>
-  <div class="actions">
+  <div class="title-wrap">
+    <h1><span class="logo">&#x2733;</span>Multi-Claude <span class="sub">Terminal</span></h1>
+    <div class="view-tabs">
+      <button id="tab-terminals" class="vtab active" onclick="showView('terminals')" title="Interactive Claude terminal panels">Terminals</button>
+      <button id="tab-automations" class="vtab" onclick="showView('automations')" title="Saved Claude tasks: run on demand, on a schedule, or queued into panels">Automations <span id="auto-badge" class="vbadge"></span></button>
+    </div>
+  </div>
+  <div class="actions" id="term-actions">
     <label title="Choose how many panels are arranged in the grid">Layout:</label>
     <select id="layout-select" onchange="updateLayout()" title="Choose how many panels are arranged in the grid">
       <option value="1x1">1 panel</option>
@@ -870,6 +1162,28 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <div id="panels"></div>
+
+<div id="automations-view">
+  <div class="auto-card auto-builder">
+    <div class="auto-builder-title"><span class="spark">&#x2733;</span> Ask Claude to automate something</div>
+    <textarea id="auto-request" rows="2" placeholder="e.g. Every weekday at 8am, pull the latest Plan-My-Trip, run its tests, and summarize anything that broke"></textarea>
+    <div class="auto-builder-row">
+      <span class="hint">Claude writes the automation into <code>automations/&lt;name&gt;/</code>. Nothing runs until you or its schedule starts it. <kbd style="font-size:10px">Ctrl+Enter</kbd> to send.</span>
+      <button class="abtn primary" id="auto-build-btn" onclick="submitAutomationRequest()">Create automation</button>
+    </div>
+    <div id="auto-build-status"></div>
+  </div>
+  <div class="auto-main">
+    <div class="auto-card auto-list-col">
+      <div class="auto-col-hdr"><span>Automations</span><button class="abtn small" onclick="autoNewBlank()" title="Create an empty automation and fill it in by hand">+ Blank</button></div>
+      <div id="auto-list"></div>
+      <div class="auto-col-hdr" style="border-top:1px solid var(--border)"><span>Activity</span></div>
+      <div class="auto-events" id="auto-events" style="border-top:none;padding-top:0"></div>
+      <div class="auto-dir" id="auto-dir"></div>
+    </div>
+    <div class="auto-card auto-detail-col" id="auto-detail"></div>
+  </div>
+</div>
 
 <div id="shortcuts" title="Keyboard shortcuts — click any panel first to give it focus">
   <kbd title="Open the Add Panel dialog">Ctrl+Shift+A</kbd> add &nbsp;
@@ -1062,6 +1376,7 @@ function createPanel(panelId, projectDir, model, name, flags) {
     '<div class="panel-header" draggable="true" title="Project: ' + esc(projectDir) + ' — drag to reorder, click to focus">' +
       '<span class="title" ondblclick="renamePanel(\'' + panelId + '\', event)" title="Double-click to rename this panel">' + esc(displayName) + '</span>' +
       '<span class="status disconnected" title="WebSocket connection status to the terminal process">connecting</span>' +
+      '<button class="hdr-btn q-btn" onclick="openQueue(\'' + panelId + '\'); event.stopPropagation();" title="Prompt queue: line up prompts that are sent one by one when this session is idle">\u2630<span class="q-count"></span></button>' +
       '<button class="hdr-btn" onclick="syncContext(\'' + panelId + '\'); event.stopPropagation();" title="Sync context from other sessions">\u21C4</button>' +
       '<button class="hdr-btn" onclick="toggleMaximize(\'' + panelId + '\'); event.stopPropagation();" title="Maximize / restore">&#x26F6;</button>' +
     '</div>' +
@@ -1561,6 +1876,7 @@ function selectDirBrowserCurrent() {
 // ── Keyboard Shortcuts ────────────────────────────────────────────────────────
 
 document.addEventListener('keydown', function(e) {
+  if (currentView !== 'terminals') return;
   if (e.ctrlKey && e.shiftKey) {
     switch(e.key) {
       case 'A': e.preventDefault(); promptAddPanel(); break;
@@ -2063,6 +2379,646 @@ function _diagFixAll() {
   var overlay = document.getElementById('diag-overlay');
   if (overlay) overlay.remove();
 }
+
+// ── Shared fetch helper ───────────────────────────────────────────────────────
+
+function apiJson(method, url, body) {
+  var opts = { method: method, headers: {} };
+  if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  return fetch(url, opts).then(function(r) {
+    return r.json().catch(function() { return {}; }).then(function(j) {
+      if (!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
+      return j;
+    });
+  });
+}
+
+// ── Views: Terminals / Automations ────────────────────────────────────────────
+
+var currentView = 'terminals';
+
+function showView(v) {
+  currentView = v;
+  var isTerm = v === 'terminals';
+  document.getElementById('tab-terminals').classList.toggle('active', isTerm);
+  document.getElementById('tab-automations').classList.toggle('active', !isTerm);
+  document.getElementById('panels').style.display = isTerm ? '' : 'none';
+  document.getElementById('shortcuts').style.display = isTerm ? '' : 'none';
+  document.getElementById('term-actions').style.display = isTerm ? '' : 'none';
+  document.getElementById('automations-view').style.display = isTerm ? 'none' : 'flex';
+  try { localStorage.setItem('mcView', v); } catch(e) {}
+  if (isTerm) {
+    setTimeout(function() {
+      panels.forEach(function(p) { if (p.fitAddon) p.fitAddon.fit(); });
+      var ap = panels.find(function(p) { return p.id === activePanelId; });
+      if (ap) ap.term.focus();
+    }, 50);
+  } else {
+    autoRefreshList();
+    autoLoadLatestBuild();
+  }
+}
+
+// ── Panel prompt queues ───────────────────────────────────────────────────────
+
+var panelQueues = {};
+var _queueModalPanel = null;
+
+var QUEUE_STATE_TEXT = {
+  empty: 'Queue is empty. Prompts are typed in one at a time, each once Claude has been idle for a few seconds.',
+  busy: 'Claude is working. The next prompt is sent when it goes idle.',
+  ready: 'Sending the next prompt…',
+  waiting_permission: 'Paused: a permission prompt is on screen. Answer it in the terminal and the queue resumes.',
+};
+
+function pollQueues() {
+  apiJson('GET', '/api/queues').then(function(d) {
+    panelQueues = d.queues || {};
+    panels.forEach(function(p) {
+      var q = panelQueues[p.id];
+      var n = q ? q.items.length : 0;
+      var badge = p.element.querySelector('.q-count');
+      if (badge) { badge.textContent = n; badge.classList.toggle('show', n > 0); }
+    });
+    if (_queueModalPanel) renderQueueModal();
+  }).catch(function() {});
+}
+setInterval(pollQueues, 3000);
+
+function openQueue(panelId) {
+  var panel = panels.find(function(p) { return p.id === panelId; });
+  if (!panel) return;
+  _queueModalPanel = panelId;
+  var overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML =
+    '<div class="modal">' +
+      '<h2>Prompt queue — ' + esc(panel.name) + '</h2>' +
+      '<div class="q-state" id="q-state"></div>' +
+      '<div class="q-list" id="q-list"></div>' +
+      '<label>Add to queue</label>' +
+      '<textarea id="q-input" rows="4" placeholder="e.g. Run the tests and fix any failures"></textarea>' +
+      '<label class="check-row"><input type="checkbox" id="q-split"> Each line is a separate prompt</label>' +
+      '<div class="btn-row" style="margin-top:14px">' +
+        '<button onclick="clearQueue()" style="margin-right:auto" title="Remove every queued prompt">Clear all</button>' +
+        '<button onclick="closeQueueModal()">Close</button>' +
+        '<button class="primary" onclick="addToQueue()" title="Ctrl+Enter">Add</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(overlay);
+  overlay.addEventListener('click', function(e) { if (e.target === overlay) closeQueueModal(); });
+  overlay.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') closeQueueModal();
+    if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); addToQueue(); }
+  });
+  setTimeout(function() { document.getElementById('q-input').focus(); }, 50);
+  renderQueueModal();
+  pollQueues();
+}
+
+function closeQueueModal() { _queueModalPanel = null; closeModal(); }
+
+function renderQueueModal() {
+  var list = document.getElementById('q-list');
+  if (!list || !_queueModalPanel) return;
+  var q = panelQueues[_queueModalPanel] || { items: [], state: 'empty' };
+  document.getElementById('q-state').innerHTML =
+    '<span class="pill ' + ({empty:'off', busy:'run', ready:'ok', waiting_permission:'warn'}[q.state] || 'off') + '">' +
+    esc(q.state.replace('_', ' ')) + '</span><span>' + esc(QUEUE_STATE_TEXT[q.state] || '') + '</span>';
+  if (!q.items.length) { list.innerHTML = '<div class="q-empty">Nothing queued.</div>'; return; }
+  list.innerHTML = q.items.map(function(it, i) {
+    return '<div class="q-item"><span class="q-num">' + (i + 1) + '.</span>' +
+      '<span class="q-text">' + esc(it.text) + '</span>' +
+      (it.source !== 'user' ? '<span class="q-src">' + esc(it.source) + '</span>' : '') +
+      '<button onclick="removeQueued(\'' + it.id + '\')" title="Remove from queue">×</button></div>';
+  }).join('');
+}
+
+function addToQueue() {
+  var input = document.getElementById('q-input');
+  var text = (input.value || '').trim();
+  if (!text || !_queueModalPanel) return;
+  var texts = document.getElementById('q-split').checked
+    ? text.split('\n').map(function(s) { return s.trim(); }).filter(Boolean) : [text];
+  apiJson('POST', '/api/panels/' + _queueModalPanel + '/queue', { texts: texts })
+    .then(function() { input.value = ''; input.focus(); pollQueues(); })
+    .catch(function(e) { alert('Could not queue: ' + e.message); });
+}
+
+function removeQueued(itemId) {
+  apiJson('DELETE', '/api/panels/' + _queueModalPanel + '/queue?item_id=' + encodeURIComponent(itemId)).then(pollQueues);
+}
+
+function clearQueue() {
+  if (!_queueModalPanel) return;
+  apiJson('DELETE', '/api/panels/' + _queueModalPanel + '/queue').then(pollQueues);
+}
+
+// ── Automations ───────────────────────────────────────────────────────────────
+
+var autoState = {
+  list: [], modes: [], selected: null, detail: null, dirty: false,
+  run: null,          // { slug, id } of the run shown in the log viewer
+  tails: {},          // key -> timer
+  buildId: null,
+};
+var DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
+function _cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+function autoSchedText(s) {
+  if (!s) return 'Manual';
+  if (s.every_minutes) {
+    var m = s.every_minutes;
+    if (m % 60 === 0) return m === 60 ? 'Every hour' : 'Every ' + (m / 60) + ' hours';
+    return 'Every ' + m + ' min';
+  }
+  if (s.daily_at) {
+    var d = s.days;
+    var label = (!d || d.length === 7) ? 'Daily'
+      : (d.join(',') === 'mon,tue,wed,thu,fri' ? 'Weekdays' : d.map(_cap).join(' '));
+    return label + ' at ' + s.daily_at;
+  }
+  return '?';
+}
+
+function fmtWhen(ts) {
+  if (!ts) return '—';
+  var d = new Date(ts * 1000), now = new Date();
+  var diff = (ts * 1000 - now.getTime()) / 1000;
+  var abs = Math.abs(diff);
+  var rel = abs < 60 ? Math.round(abs) + 's' : abs < 3600 ? Math.round(abs / 60) + 'm'
+    : abs < 86400 ? Math.round(abs / 3600) + 'h' : Math.round(abs / 86400) + 'd';
+  return diff > 0 ? 'in ' + rel : rel + ' ago';
+}
+
+function fmtStamp(ts) {
+  if (!ts) return '—';
+  var d = new Date(ts * 1000);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' +
+    d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+
+function fmtDur(meta) {
+  if (!meta.started) return '—';
+  var s = Math.round((meta.finished || Date.now() / 1000) - meta.started);
+  return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+}
+
+var RUN_PILL = { ok: ['ok', 'OK'], sent: ['ok', 'Sent'], running: ['run', 'Running'], failed: ['err', 'Failed'],
+  timeout: ['err', 'Timeout'], stopped: ['off', 'Stopped'], interrupted: ['warn', 'Interrupted'] };
+
+function runPill(status) {
+  var p = RUN_PILL[status] || ['off', status || '?'];
+  return '<span class="pill ' + p[0] + '">' + esc(p[1]) + '</span>';
+}
+
+function autoPill(a) {
+  if (a.errors && a.errors.length) return '<span class="pill err">Needs fix</span>';
+  if (a.pending_approval) return '<span class="pill warn">Approve?</span>';
+  if (a.running) return '<span class="pill run">Running</span>';
+  if (a.last_run) return runPill(a.last_run.status);
+  return '<span class="pill off">Never run</span>';
+}
+
+function autoRefreshList() {
+  return apiJson('GET', '/api/automations').then(function(d) {
+    autoState.list = d.automations || [];
+    autoState.modes = d.permission_modes || [];
+    renderAutoBadge(autoState.list);
+    if (currentView !== 'automations') return;
+    document.getElementById('auto-dir').textContent = d.dir;
+    document.getElementById('auto-dir').title = d.dir;
+    renderAutoList();
+    renderAutoEvents(d.events || []);
+    if (autoState.selected) autoRefreshDetail(false);
+  }).catch(function() {});
+}
+
+function renderAutoBadge(list) {
+  var pending = list.filter(function(a) { return a.pending_approval; }).length;
+  var running = list.filter(function(a) { return a.running; }).length;
+  var b = document.getElementById('auto-badge');
+  if (pending) { b.textContent = pending; b.className = 'vbadge show warn'; b.title = pending + ' awaiting approval'; }
+  else if (running) { b.textContent = running; b.className = 'vbadge show run'; b.title = running + ' running'; }
+  else { b.className = 'vbadge'; }
+}
+
+function renderAutoList() {
+  var el = document.getElementById('auto-list');
+  if (!autoState.list.length) {
+    el.innerHTML = '<div class="auto-empty">No automations yet.<br>Describe one in the box above and Claude will set it up, ' +
+      'or tell Claude in any terminal panel to <i>“do this in automation”</i>.</div>';
+    return;
+  }
+  el.innerHTML = autoState.list.map(function(a) {
+    var sub = ['<span>' + esc(autoSchedText(a.schedule)) + (a.schedule && !a.enabled ? ' (paused)' : '') + '</span>'];
+    if (a.next_run) sub.push('<span>· next ' + esc(fmtWhen(a.next_run)) + '</span>');
+    if (a.target && a.target.panel) sub.push('<span class="tag">→ ' + esc(a.target.panel) + '</span>');
+    if (a.high_impact) sub.push('<span class="tag hi">high impact</span>');
+    return '<div class="auto-item' + (a.slug === autoState.selected ? ' selected' : '') + '" data-slug="' + esc(a.slug) + '">' +
+      '<div class="ai-top"><span class="ai-name">' + esc(a.name) + '</span>' + autoPill(a) + '</div>' +
+      '<div class="ai-sub">' + sub.join('') + '</div></div>';
+  }).join('');
+  el.querySelectorAll('.auto-item').forEach(function(item) {
+    item.addEventListener('click', function() { autoSelect(item.getAttribute('data-slug')); });
+  });
+}
+
+function renderAutoEvents(events) {
+  var el = document.getElementById('auto-events');
+  if (!events.length) { el.innerHTML = '<div>No activity since the server started.</div>'; return; }
+  el.innerHTML = events.slice().reverse().slice(0, 15).map(function(ev) {
+    return '<div title="' + esc(ev.detail) + '">' + esc(new Date(ev.t * 1000).toLocaleTimeString()) +
+      ' <b>' + esc(ev.kind.replace(/_/g, ' ')) + '</b> ' + esc(ev.slug) + '</div>';
+  }).join('');
+}
+
+function autoSelect(slug) {
+  if (autoState.dirty && autoState.selected !== slug && !confirm('Discard unsaved changes?')) return;
+  autoState.selected = slug;
+  autoState.dirty = false;
+  autoState.run = null;
+  renderAutoList();
+  autoRefreshDetail(true);
+}
+
+function autoRefreshDetail(full) {
+  var slug = autoState.selected;
+  if (!slug) return;
+  apiJson('GET', '/api/automations/' + encodeURIComponent(slug)).then(function(d) {
+    if (autoState.selected !== slug) return;
+    autoState.detail = d;
+    if (full) renderAutoDetailForm(d);
+    renderAutoDetailStatus(d);
+    if (full && !autoState.run && d.runs.length) autoShowRun(slug, d.runs[0].id);
+  }).catch(function(e) {
+    if (full) document.getElementById('auto-detail').innerHTML =
+      '<div class="auto-detail-empty">Could not load automation: ' + esc(e.message) + '</div>';
+    autoState.selected = null;
+  });
+}
+
+function _opt(value, label, cur) {
+  return '<option value="' + esc(value) + '"' + (value === cur ? ' selected' : '') + '>' + esc(label) + '</option>';
+}
+
+var PERM_LABELS = {
+  bypassPermissions: 'Unattended (bypass permissions)',
+  auto: 'Auto (classifier approves safe actions)',
+  acceptEdits: 'Accept edits only',
+  dontAsk: "Don't ask (deny anything not pre-approved)",
+  plan: 'Plan only (read-only)',
+};
+
+function renderAutoDetailForm(d) {
+  var c = d.config;
+  var s = c.schedule || null;
+  var schedType = !s ? 'manual' : (s.every_minutes ? 'every' : 'daily');
+  var days = (s && s.days) || DAY_KEYS;
+  var isPanel = c.target && typeof c.target === 'object';
+  var panelNames = panels.map(function(p) { return p.name; });
+  var models = ['sonnet', 'opus', 'haiku'];
+
+  var html =
+    '<div class="ad-head">' +
+      '<input id="af-name" value="' + esc(c.name || d.slug) + '" title="Automation name">' +
+      '<span id="ad-pill"></span>' +
+    '</div>' +
+    '<div id="ad-banners"></div>' +
+    '<div class="ad-grid">' +
+      '<div class="ad-field wide"><label>Description</label>' +
+        '<input type="text" id="af-description" value="' + esc(c.description || '') + '" placeholder="What it does, in a sentence"></div>' +
+      '<div class="ad-field"><label>Schedule</label>' +
+        '<select id="af-sched-type">' + _opt('manual', 'Manual only', schedType) + _opt('every', 'Every N minutes', schedType) +
+        _opt('daily', 'At a time of day', schedType) + '</select>' +
+        '<div id="af-sched-every" class="ad-inline" style="margin-top:6px"><input type="number" id="af-every" min="1" value="' +
+          esc((s && s.every_minutes) || 60) + '"><span class="sub">minutes</span></div>' +
+        '<div id="af-sched-daily" style="margin-top:6px"><input type="time" id="af-daily" value="' + esc((s && s.daily_at) || '09:00') + '">' +
+          '<div class="ad-days">' + DAY_KEYS.map(function(k) {
+            return '<label><input type="checkbox" class="af-day" value="' + k + '"' + (days.indexOf(k) >= 0 ? ' checked' : '') +
+              '><span>' + _cap(k) + '</span></label>';
+          }).join('') + '</div></div>' +
+        '<label class="ad-toggle" style="margin-top:4px"><input type="checkbox" id="af-enabled"' + (c.enabled ? ' checked' : '') +
+          '> Schedule enabled</label>' +
+      '</div>' +
+      '<div class="ad-field"><label>Runs in</label>' +
+        '<select id="af-target-type">' + _opt('headless', 'Background (headless claude -p)', isPanel ? 'panel' : 'headless') +
+          _opt('panel', 'An open terminal panel', isPanel ? 'panel' : 'headless') + '</select>' +
+        '<div id="af-target-panel" style="margin-top:6px"><input type="text" id="af-panel" list="af-panel-names" placeholder="Panel name" value="' +
+          esc(isPanel ? c.target.panel : '') + '"><datalist id="af-panel-names">' +
+          panelNames.map(function(n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
+          '<div class="sub">Queued into that panel and typed in when it is idle.</div></div>' +
+      '</div>' +
+      '<div class="ad-field"><label>Permissions</label>' +
+        '<select id="af-permission_mode">' + (autoState.modes.length ? autoState.modes : Object.keys(PERM_LABELS)).map(function(m) {
+          return _opt(m, PERM_LABELS[m] || m, c.permission_mode); }).join('') + '</select>' +
+        '<label class="ad-toggle" style="margin-top:4px" title="Scheduled runs wait for your approval instead of running on their own">' +
+          '<input type="checkbox" id="af-high_impact"' + (c.high_impact ? ' checked' : '') + '> High impact: approve each scheduled run</label>' +
+      '</div>' +
+      '<div class="ad-field wide"><label>Working directory</label>' +
+        '<input type="text" id="af-cwd" value="' + esc(c.cwd || '.') + '">' +
+        '<div class="sub" id="af-cwd-resolved">' + esc(d.resolved_cwd) + '</div></div>' +
+      '<div class="ad-field"><label>Model</label>' +
+        '<input type="text" id="af-model" list="af-models" value="' + esc(c.model || 'sonnet') + '"><datalist id="af-models">' +
+        models.map(function(m) { return '<option value="' + m + '">'; }).join('') + '</datalist></div>' +
+      '<div class="ad-field"><label>Timeout (minutes)</label>' +
+        '<input type="number" id="af-timeout_minutes" min="1" value="' + esc(c.timeout_minutes || 30) + '"></div>' +
+    '</div>' +
+    '<div class="ad-field"><label>Prompt <span style="font-weight:400;color:var(--text-dim)">— prompt.md, what Claude does on every run</span></label>' +
+      '<textarea id="af-prompt" spellcheck="false">' + esc(c.prompt || '') + '</textarea></div>' +
+    '<div class="ad-actions">' +
+      '<button class="abtn primary" id="ad-run-btn" onclick="autoRunNow()">▶ Run now</button>' +
+      '<button class="abtn" id="ad-save-btn" onclick="autoSave()">Save</button>' +
+      '<span class="dirty" id="ad-dirty"></span>' +
+      '<span class="grow"></span>' +
+      '<button class="abtn danger" onclick="autoDelete()">Delete</button>' +
+    '</div>' +
+    '<div class="ad-section-lbl">Runs</div>' +
+    '<div id="ad-runs"></div>' +
+    '<div id="ad-run-view"></div>' +
+    '<div class="sub" style="margin-top:10px;font-size:11px;color:var(--text-dim)">Files: <code>' + esc(d.path) + '</code></div>';
+
+  var el = document.getElementById('auto-detail');
+  el.innerHTML = html;
+  el.querySelectorAll('input, select, textarea').forEach(function(inp) {
+    inp.addEventListener('input', autoMarkDirty);
+    inp.addEventListener('change', autoMarkDirty);
+  });
+  document.getElementById('af-sched-type').addEventListener('change', autoSyncFormVisibility);
+  document.getElementById('af-target-type').addEventListener('change', autoSyncFormVisibility);
+  autoSyncFormVisibility();
+  autoState.dirty = false;
+  autoUpdateDirty();
+}
+
+function autoSyncFormVisibility() {
+  var st = document.getElementById('af-sched-type').value;
+  document.getElementById('af-sched-every').style.display = st === 'every' ? 'flex' : 'none';
+  document.getElementById('af-sched-daily').style.display = st === 'daily' ? 'block' : 'none';
+  var tt = document.getElementById('af-target-type').value;
+  document.getElementById('af-target-panel').style.display = tt === 'panel' ? 'block' : 'none';
+  document.getElementById('af-cwd').disabled = tt === 'panel';
+}
+
+function autoMarkDirty() { autoState.dirty = true; autoUpdateDirty(); }
+
+function autoUpdateDirty() {
+  var el = document.getElementById('ad-dirty');
+  if (el) el.textContent = autoState.dirty ? 'Unsaved changes' : '';
+  var sb = document.getElementById('ad-save-btn');
+  if (sb) sb.classList.toggle('primary', autoState.dirty);
+}
+
+function renderAutoDetailStatus(d) {
+  var pill = document.getElementById('ad-pill');
+  if (!pill) return;
+  pill.innerHTML = autoPill(d);
+  var banners = '';
+  if (d.pending_approval) {
+    banners += '<div class="ad-banner warn"><span class="msg">⚠ A scheduled run is waiting for approval (since ' +
+      esc(fmtStamp(d.pending_approval.since)) + '). This automation is marked high impact.</span>' +
+      '<button class="abtn small" onclick="autoSkip()">Skip</button>' +
+      '<button class="abtn small primary" onclick="autoApprove()">Approve &amp; run</button></div>';
+  }
+  if (d.errors && d.errors.length) {
+    banners += '<div class="ad-banner err"><b>Fix before it can run:</b><ul>' +
+      d.errors.map(function(e) { return '<li>' + esc(e) + '</li>'; }).join('') + '</ul></div>';
+  }
+  document.getElementById('ad-banners').innerHTML = banners;
+  var runBtn = document.getElementById('ad-run-btn');
+  if (runBtn) runBtn.disabled = !!d.running;
+
+  var runs = d.runs || [];
+  var rEl = document.getElementById('ad-runs');
+  if (!runs.length) {
+    rEl.innerHTML = '<div class="q-empty">No runs yet' + (d.next_run ? ' — next scheduled ' + esc(fmtWhen(d.next_run)) : '') + '.</div>';
+  } else {
+    var sel = autoState.run && autoState.run.slug === d.slug ? autoState.run.id : null;
+    rEl.innerHTML = '<table class="runs-table"><thead><tr><th>Status</th><th>Started</th><th>Trigger</th><th>Duration</th><th>Cost</th></tr></thead><tbody>' +
+      runs.slice(0, 12).map(function(r) {
+        return '<tr class="run-row' + (r.id === sel ? ' sel' : '') + '" data-run="' + esc(r.id) + '">' +
+          '<td>' + runPill(r.status) + '</td><td>' + esc(fmtStamp(r.started)) + '</td><td>' + esc(r.trigger) + '</td>' +
+          '<td>' + esc(fmtDur(r)) + '</td><td>' + (typeof r.cost_usd === 'number' ? '$' + r.cost_usd.toFixed(3) : '—') + '</td></tr>';
+      }).join('') + '</tbody></table>' +
+      (d.next_run ? '<div class="sub" style="font-size:11px;color:var(--text-dim);margin:-4px 0 10px">Next scheduled run ' +
+        esc(fmtStamp(d.next_run)) + ' (' + esc(fmtWhen(d.next_run)) + ')</div>' : '');
+    rEl.querySelectorAll('.run-row').forEach(function(tr) {
+      tr.addEventListener('click', function() { autoShowRun(d.slug, tr.getAttribute('data-run')); });
+    });
+  }
+}
+
+function autoCollectForm() {
+  function v(id) { var el = document.getElementById(id); return el ? el.value : ''; }
+  var st = v('af-sched-type'), schedule = null;
+  if (st === 'every') schedule = { every_minutes: Math.max(1, parseInt(v('af-every'), 10) || 60) };
+  if (st === 'daily') {
+    var days = [];
+    document.querySelectorAll('.af-day:checked').forEach(function(cb) { days.push(cb.value); });
+    schedule = { daily_at: v('af-daily') || '09:00' };
+    if (days.length && days.length < 7) schedule.days = days;
+  }
+  return {
+    name: v('af-name').trim(),
+    description: v('af-description').trim(),
+    enabled: document.getElementById('af-enabled').checked,
+    schedule: schedule,
+    target: v('af-target-type') === 'panel' ? { panel: v('af-panel').trim() } : 'headless',
+    cwd: v('af-cwd').trim() || '.',
+    model: v('af-model').trim() || 'sonnet',
+    permission_mode: v('af-permission_mode'),
+    high_impact: document.getElementById('af-high_impact').checked,
+    timeout_minutes: Math.max(1, parseFloat(v('af-timeout_minutes')) || 30),
+    prompt: document.getElementById('af-prompt').value,
+  };
+}
+
+function autoSave() {
+  var slug = autoState.selected;
+  if (!slug) return Promise.resolve();
+  return apiJson('PUT', '/api/automations/' + encodeURIComponent(slug), autoCollectForm()).then(function() {
+    autoState.dirty = false;
+    autoUpdateDirty();
+    return autoRefreshList().then(function() { autoRefreshDetail(true); });
+  }).catch(function(e) { alert('Save failed: ' + e.message); throw e; });
+}
+
+function autoRunNow() {
+  var slug = autoState.selected;
+  if (!slug) return;
+  var go = function() {
+    return apiJson('POST', '/api/automations/' + encodeURIComponent(slug) + '/run').then(function(meta) {
+      autoShowRun(slug, meta.id);
+      autoRefreshList();
+    }).catch(function(e) { alert('Could not start: ' + e.message); });
+  };
+  (autoState.dirty ? autoSave() : Promise.resolve()).then(go, function() {});
+}
+
+function autoApprove() {
+  var slug = autoState.selected;
+  apiJson('POST', '/api/automations/' + encodeURIComponent(slug) + '/approve').then(function(meta) {
+    autoShowRun(slug, meta.id); autoRefreshList();
+  }).catch(function(e) { alert(e.message); });
+}
+
+function autoSkip() {
+  apiJson('POST', '/api/automations/' + encodeURIComponent(autoState.selected) + '/skip').then(autoRefreshList);
+}
+
+function autoDelete() {
+  var slug = autoState.selected;
+  if (!slug || !confirm('Delete automation "' + slug + '" and all of its run logs? This removes automations/' + slug + '/.')) return;
+  apiJson('DELETE', '/api/automations/' + encodeURIComponent(slug)).then(function() {
+    autoState.selected = null; autoState.dirty = false; autoState.run = null;
+    document.getElementById('auto-detail').innerHTML = autoEmptyDetail();
+    autoRefreshList();
+  }).catch(function(e) { alert(e.message); });
+}
+
+function autoNewBlank() {
+  var name = prompt('Name for the new automation:');
+  if (!name || !name.trim()) return;
+  apiJson('POST', '/api/automations', { name: name.trim() }).then(function(d) {
+    return autoRefreshList().then(function() { autoSelect(d.slug); });
+  }).catch(function(e) { alert(e.message); });
+}
+
+function autoEmptyDetail() {
+  return '<div class="auto-detail-empty"><b>Pick an automation</b>' +
+    '<span>Its settings, prompt, and run history show up here.</span></div>';
+}
+
+// ── Live log tailing (used for runs and builder) ──────────────────────────────
+
+function startTail(key, slug, runId, preEl, onMeta) {
+  stopTail(key);
+  var offset = 0;
+  var tick = function() {
+    apiJson('GET', '/api/automations/' + encodeURIComponent(slug) + '/runs/' + runId + '?offset=' + offset).then(function(d) {
+      if (!preEl.isConnected) return;
+      if (d.log) {
+        var atBottom = preEl.scrollTop + preEl.clientHeight >= preEl.scrollHeight - 20;
+        preEl.textContent += d.log;
+        if (atBottom) preEl.scrollTop = preEl.scrollHeight;
+      }
+      offset = d.offset;
+      if (onMeta) onMeta(d.meta);
+      if (d.meta.status === 'running') autoState.tails[key] = setTimeout(tick, 1500);
+      else delete autoState.tails[key];
+    }).catch(function() { autoState.tails[key] = setTimeout(tick, 4000); });
+  };
+  tick();
+}
+
+function stopTail(key) {
+  if (autoState.tails[key]) { clearTimeout(autoState.tails[key]); delete autoState.tails[key]; }
+}
+
+function autoShowRun(slug, runId) {
+  autoState.run = { slug: slug, id: runId };
+  document.querySelectorAll('#ad-runs .run-row').forEach(function(tr) {
+    tr.classList.toggle('sel', tr.getAttribute('data-run') === runId);
+  });
+  var box = document.getElementById('ad-run-view');
+  if (!box) return;
+  box.innerHTML = '<div class="run-view"><div class="run-view-hdr"><span id="rv-pill"></span><span class="grow" id="rv-info"></span>' +
+    '<span id="rv-actions"></span></div><pre class="log-pre" id="rv-log"></pre><div id="rv-result"></div></div>';
+  var wasRunning = false;
+  startTail('run', slug, runId, document.getElementById('rv-log'), function(m) {
+    var pill = document.getElementById('rv-pill');
+    if (!pill) return;
+    pill.innerHTML = runPill(m.status);
+    document.getElementById('rv-info').textContent = fmtStamp(m.started) + ' · ' + m.trigger + ' · ' +
+      (m.permission_mode || '') + ' · ' + fmtDur(m) + (typeof m.cost_usd === 'number' ? ' · $' + m.cost_usd.toFixed(3) : '');
+    document.getElementById('rv-actions').innerHTML = m.status === 'running'
+      ? '<button class="abtn small danger" onclick="autoStopRun(\'' + esc(slug) + '\',\'' + esc(runId) + '\')">■ Stop</button>' : '';
+    document.getElementById('rv-result').innerHTML = m.result
+      ? '<div class="run-result"><b>Result</b>\n' + esc(m.result) + '</div>' : '';
+    if (m.status === 'running') wasRunning = true;
+    else if (wasRunning) { wasRunning = false; autoRefreshList(); }
+  });
+}
+
+function autoStopRun(slug, runId) {
+  apiJson('POST', '/api/automations/' + encodeURIComponent(slug) + '/runs/' + runId + '/stop').catch(function(e) { alert(e.message); });
+}
+
+// ── Builder: "ask Claude to automate X" ───────────────────────────────────────
+
+function submitAutomationRequest() {
+  var input = document.getElementById('auto-request');
+  var text = (input.value || '').trim();
+  if (!text) { input.focus(); return; }
+  var btn = document.getElementById('auto-build-btn');
+  btn.disabled = true;
+  apiJson('POST', '/api/automations/build', { request: text }).then(function(meta) {
+    input.value = '';
+    showBuild(meta);
+  }).catch(function(e) { alert('Could not start: ' + e.message); })
+    .finally(function() { btn.disabled = false; });
+}
+
+function autoLoadLatestBuild() {
+  if (autoState.buildId) return;
+  apiJson('GET', '/api/automations/builds').then(function(d) {
+    var last = (d.runs || [])[0];
+    if (last && (last.status === 'running' || (Date.now() / 1000 - (last.finished || 0)) < 1800)) showBuild(last);
+  }).catch(function() {});
+}
+
+function showBuild(meta) {
+  autoState.buildId = meta.id;
+  var box = document.getElementById('auto-build-status');
+  box.innerHTML = '<div class="build-box">' +
+    '<div class="build-box-hdr"><span id="bb-pill"></span><span class="req" title="' + esc(meta.request || '') + '">' + esc(meta.request || '') + '</span>' +
+    '<button class="abtn small" id="bb-toggle" onclick="toggleBuildLog()">Show log</button>' +
+    '<button class="abtn small" onclick="dismissBuild()" title="Hide">×</button></div>' +
+    '<pre class="log-pre" id="bb-log" style="display:none;max-height:200px"></pre>' +
+    '<div id="bb-result"></div><div class="build-created" id="bb-created"></div></div>';
+  var wasRunning = false;
+  startTail('build', '_builder', meta.id, document.getElementById('bb-log'), function(m) {
+    var pill = document.getElementById('bb-pill');
+    if (!pill) return;
+    pill.innerHTML = m.status === 'running' ? '<span class="pill run">Claude is building…</span>' : runPill(m.status);
+    document.getElementById('bb-result').innerHTML = m.result ? '<div class="build-result">' + esc(m.result) + '</div>' : '';
+    document.getElementById('bb-created').innerHTML = (m.created || []).map(function(s) {
+      return '<button class="abtn small primary" onclick="autoSelect(\'' + esc(s) + '\')">Open ' + esc(s) + ' →</button>';
+    }).join('');
+    if (m.status === 'running') wasRunning = true;
+    else if (wasRunning) {
+      wasRunning = false;
+      autoRefreshList().then(function() {
+        if (m.created && m.created.length === 1) autoSelect(m.created[0]);
+      });
+    }
+  });
+}
+
+function toggleBuildLog() {
+  var pre = document.getElementById('bb-log');
+  var show = pre.style.display === 'none';
+  pre.style.display = show ? 'block' : 'none';
+  document.getElementById('bb-toggle').textContent = show ? 'Hide log' : 'Show log';
+  if (show) pre.scrollTop = pre.scrollHeight;
+}
+
+function dismissBuild() {
+  stopTail('build');
+  document.getElementById('auto-build-status').innerHTML = '';
+}
+
+document.getElementById('auto-request').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); submitAutomationRequest(); }
+});
+document.getElementById('auto-detail').innerHTML = autoEmptyDetail();
+
+// Poll: fast while the Automations view is open, slowly in the background for the tab badge
+setInterval(function() { if (currentView === 'automations') autoRefreshList(); }, 4000);
+setInterval(function() { if (currentView !== 'automations') autoRefreshList(); }, 15000);
+autoRefreshList();
+try { if (localStorage.getItem('mcView') === 'automations') showView('automations'); } catch(e) {}
 </script>
 </body>
 </html>"""
@@ -2075,9 +3031,13 @@ if __name__ == "__main__":
         print("ERROR: claude CLI not found. Is Claude Code installed?")
         sys.exit(1)
 
-    print("Starting Multi-Claude Terminal at http://localhost:8765")
+    port = 8765
+    if "--port" in sys.argv:
+        port = int(sys.argv[sys.argv.index("--port") + 1])
+
+    print(f"Starting Multi-Claude Terminal at http://localhost:{port}")
     print("Each panel is a full interactive Claude terminal.")
     print()
     if "--no-browser" not in sys.argv:
-        webbrowser.open("http://localhost:8765")
-    uvicorn.run(app, host="127.0.0.1", port=8765, log_level="warning")
+        webbrowser.open(f"http://localhost:{port}")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
