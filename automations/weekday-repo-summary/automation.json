@@ -1,8 +1,8 @@
 {
   "name": "Weekday repo summary",
-  "description": "Every weekday at 9am, summarizes uncommitted changes and the last 3 commits in the home (Multi-Claude) repo. Read-only.",
+  "description": "Every weekday at 9am, summarizes uncommitted changes and the last 3 commits in the multi-claude repo. Read-only.",
   "enabled": false,
-  "cwd": "C:\\Users\\arefa\\Documents\\GitHub\\home",
+  "cwd": "C:\\Users\\arefa\\Documents\\GitHub\\multi-claude",
   "model": "sonnet",
   "permission_mode": "bypassPermissions",
   "high_impact": false,
