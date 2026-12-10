@@ -221,12 +221,16 @@ async def browse_directory(path: str = ""):
 async def get_models():
     """Return the list of available Claude models for the add-panel dropdown."""
     return {"models": [
-        {"id": "claude-sonnet-4-6", "label": "Sonnet 4.6 (default)"},
-        {"id": "claude-opus-4-6", "label": "Opus 4.6"},
-        {"id": "claude-haiku-4-5", "label": "Haiku 4.5"},
+        {"id": "claude-sonnet-5-5", "label": "Sonnet 5.5 (default)"},
+        {"id": "claude-opus-5-5", "label": "Opus 5.5"},
+        {"id": "claude-haiku-5-5", "label": "Haiku 5.5"},
+        {"id": "claude-fable-5-2", "label": "Fable 5.2"},
         {"id": "sonnet", "label": "Sonnet (shorthand)"},
         {"id": "opus", "label": "Opus (shorthand)"},
         {"id": "haiku", "label": "Haiku (shorthand)"},
+        {"id": "claude-sonnet-4-6", "label": "Sonnet 4.6"},
+        {"id": "claude-opus-4-6", "label": "Opus 4.6"},
+        {"id": "claude-haiku-4-5", "label": "Haiku 4.5"},
     ]}
 
 
@@ -248,7 +252,7 @@ async def diagnostics():
             "pid": os.getpid(),
         },
         "sessions": [
-            {"panel_id": k, "dir": v["dir"], "age": round(time.time() - v["start"], 1)}
+            {"panel_id": k, "name": v.get("name", ""), "dir": v["dir"], "age": round(time.time() - v["start"], 1)}
             for k, v in active_ptys_snap.items()
         ],
         "events": [
@@ -335,7 +339,7 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
         return
 
     project_dir = init.get("project_dir", ".")
-    model = init.get("model", "claude-sonnet-4-6")
+    model = init.get("model", "claude-sonnet-5-5")
     cols = init.get("cols", 80)
     rows = init.get("rows", 24)
     flags_raw = init.get("flags", [])
@@ -1720,13 +1724,14 @@ function promptAddPanel(defaults) {
     const data = results[0];
     const modelsData = results[1];
     const defaultDir = defaults.projectDir || data.cwd || '';
-    const defaultModel = defaults.model || 'claude-sonnet-4-6';
+    const defaultModel = defaults.model || 'claude-sonnet-5-5';
     const defaultFlags = (defaults.flags || []).join(' ');
 
     const modelsList = modelsData.models && modelsData.models.length > 0 ? modelsData.models : [
-      {id: 'claude-sonnet-4-6', label: 'Sonnet 4.6 (default)'},
-      {id: 'claude-opus-4-6', label: 'Opus 4.6'},
-      {id: 'claude-haiku-4-5', label: 'Haiku 4.5'},
+      {id: 'claude-sonnet-5-5', label: 'Sonnet 5.5 (default)'},
+      {id: 'claude-opus-5-5', label: 'Opus 5.5'},
+      {id: 'claude-haiku-5-5', label: 'Haiku 5.5'},
+      {id: 'claude-fable-5-2', label: 'Fable 5.2'},
       {id: 'sonnet', label: 'Sonnet (shorthand)'},
       {id: 'opus', label: 'Opus (shorthand)'},
       {id: 'haiku', label: 'Haiku (shorthand)'},
@@ -2678,7 +2683,7 @@ function renderAutoDetailForm(d) {
   var days = (s && s.days) || DAY_KEYS;
   var isPanel = c.target && typeof c.target === 'object';
   var panelNames = panels.map(function(p) { return p.name; });
-  var models = ['sonnet', 'opus', 'haiku'];
+  var models = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2', 'sonnet', 'opus', 'haiku'];
 
   var html =
     '<div class="ad-head">' +
