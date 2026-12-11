@@ -82,6 +82,12 @@ created it. Include:
 
 Most automations run **unattended**: `"permission_mode": "bypassPermissions"`, `"high_impact": false`.
 
+For **read-only** automations (reports, summaries, status checks), use `"permission_mode": "dontAsk"`
+instead. File reads and Claude Code's built-in read-only shell commands (`ls`, `cat`, `grep`,
+read-only `git status`/`git diff`/`git log`, and so on) still run inside `cwd`, and anything that
+would need approval, such as an edit or a write command, is denied rather than run. The run log
+lists any blocked calls. `automations/weekday-repo-summary` is an example.
+
 Set `"high_impact": true` when the task can do real damage or reaches outside its own
 working directory, for example:
 
