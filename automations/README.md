@@ -135,3 +135,13 @@ configured schedule. Logs land in the same `runs/` folders, so they appear in th
 Multi-Claude UI when it is open later.
 
 A shared `.running.lock` file prevents both paths from firing the same automation at once.
+
+## Tests
+
+`tests/test_resolve_cwd.py` checks how a run's working folder is chosen: relative `cwd`
+values resolve against the repo the automation lives in, for this repo and for sibling
+repos. Run it from the repo root (it needs the packages in `requirements.txt`):
+
+```
+python -m unittest discover tests
+```
