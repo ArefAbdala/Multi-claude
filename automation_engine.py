@@ -561,7 +561,7 @@ def start_run(slug: str, trigger: str) -> dict:
 
     if is_running(slug):
         raise HTTPException(status_code=409, detail="This automation is already running")
-    cwd = _resolve_cwd(cfg["cwd"])
+    cwd = _resolve_cwd(cfg["cwd"], cfg.get("_base"))
     meta["cwd"] = str(cwd)
     cmd = _claude_cmd(cfg["model"], cfg["permission_mode"])
     (_runs_dir(slug) / f"{run_id}.log").write_text(

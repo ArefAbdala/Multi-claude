@@ -82,6 +82,12 @@ created it. Include:
 
 Most automations run **unattended**: `"permission_mode": "bypassPermissions"`, `"high_impact": false`.
 
+For **read-only** automations (reports, summaries, status checks), use `"permission_mode": "dontAsk"`
+instead. File reads and Claude Code's built-in read-only shell commands (`ls`, `cat`, `grep`,
+read-only `git status`/`git diff`/`git log`, and so on) still run inside `cwd`, and anything that
+would need approval, such as an edit or a write command, is denied rather than run. The run log
+lists any blocked calls. `automations/weekday-repo-summary` is an example.
+
 Set `"high_impact": true` when the task can do real damage or reaches outside its own
 working directory, for example:
 
@@ -129,3 +135,13 @@ configured schedule. Logs land in the same `runs/` folders, so they appear in th
 Multi-Claude UI when it is open later.
 
 A shared `.running.lock` file prevents both paths from firing the same automation at once.
+
+## Tests
+
+`tests/test_resolve_cwd.py` checks how a run's working folder is chosen: relative `cwd`
+values resolve against the repo the automation lives in, for this repo and for sibling
+repos. Run it from the repo root (it needs the packages in `requirements.txt`):
+
+```
+python -m unittest discover tests
+```

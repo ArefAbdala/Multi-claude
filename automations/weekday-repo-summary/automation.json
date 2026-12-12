@@ -4,7 +4,7 @@
   "enabled": false,
   "cwd": ".",
   "model": "sonnet",
-  "permission_mode": "bypassPermissions",
+  "permission_mode": "dontAsk",
   "high_impact": false,
   "schedule": { "daily_at": "09:00", "days": ["mon", "tue", "wed", "thu", "fri"] },
   "target": "headless",
