@@ -140,7 +140,9 @@ A shared `.running.lock` file prevents both paths from firing the same automatio
 
 `tests/test_resolve_cwd.py` checks how a run's working folder is chosen: relative `cwd`
 values resolve against the repo the automation lives in, for this repo and for sibling
-repos. Run it from the repo root (it needs the packages in `requirements.txt`):
+repos. `tests/test_origin_guard.py` checks that only the app's own localhost page can
+open a terminal or call the API (see `origin_guard.py`). Run them from the repo root
+(the cwd tests need the packages in `requirements.txt`, which install on any OS):
 
 ```
 python -m unittest discover tests

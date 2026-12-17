@@ -28,6 +28,7 @@ from fastapi.responses import HTMLResponse
 from winpty import PtyProcess
 
 import automation_engine
+from origin_guard import OriginGuard
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 log = logging.getLogger("multi_claude")
@@ -45,6 +46,8 @@ async def _lifespan(_app):
 
 
 app = FastAPI(lifespan=_lifespan)
+# Only this app's own localhost page may use the API or open a terminal (see origin_guard.py).
+app.add_middleware(OriginGuard)
 app.include_router(automation_engine.router)
 
 CLAUDE_CLI = shutil.which("claude")
