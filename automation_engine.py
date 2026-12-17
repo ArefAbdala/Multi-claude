@@ -21,6 +21,7 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -176,6 +177,17 @@ def _resolve_cwd(cwd: str, base: Optional[Path] = None) -> Path:
     return p.resolve()
 
 
+def _is_int(v) -> bool:
+    """An integer, not a bool: Python counts True/False as the ints 1/0."""
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_positive_number(v) -> bool:
+    """A finite number above zero, not a bool (JSON true/false, NaN and Infinity are rejected)."""
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and math.isfinite(v) and v > 0)
+
+
 def _validate(cfg: dict) -> list[str]:
     errs = []
     if not str(cfg.get("prompt", "")).strip():
@@ -188,7 +200,7 @@ def _validate(cfg: dict) -> list[str]:
             errs.append("schedule must be null or an object")
         elif "every_minutes" in sched:
             v = sched["every_minutes"]
-            if not isinstance(v, int) or v < 1:
+            if not _is_int(v) or v < 1:
                 errs.append("schedule.every_minutes must be an integer >= 1")
         elif "daily_at" in sched:
             if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", str(sched["daily_at"])):
@@ -205,7 +217,7 @@ def _validate(cfg: dict) -> list[str]:
     elif not _resolve_cwd(cfg.get("cwd", "."), cfg.get("_base")).is_dir():
         errs.append(f"cwd does not exist: {cfg.get('cwd')}")
     to = cfg.get("timeout_minutes")
-    if not isinstance(to, (int, float)) or to <= 0:
+    if not _is_positive_number(to):
         errs.append("timeout_minutes must be a positive number")
     return errs
 
