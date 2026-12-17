@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import automation_engine as ae  # noqa: E402
+import run_automation  # noqa: E402
 
 
 class ResolveCwdTests(unittest.TestCase):
@@ -38,6 +39,10 @@ class ResolveCwdTests(unittest.TestCase):
 
     def test_home_dir_is_expanded(self):
         self.assertEqual(ae._resolve_cwd("~", Path("/unused")), Path.home().resolve())
+
+    def test_runner_shares_the_engine_copy(self):
+        # The standalone runner must resolve folders exactly like the server.
+        self.assertIs(run_automation._resolve_cwd, ae._resolve_cwd)
 
 
 def _write_automation(folder: Path, cwd: str = ".") -> None:

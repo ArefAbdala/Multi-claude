@@ -140,8 +140,12 @@ A shared `.running.lock` file prevents both paths from firing the same automatio
 
 `tests/test_resolve_cwd.py` checks how a run's working folder is chosen: relative `cwd`
 values resolve against the repo the automation lives in, for this repo and for sibling
-repos. Run it from the repo root (it needs the packages in `requirements.txt`):
+repos, and that the standalone runner (`run_automation.py`) uses the same code as the server.
+Run it from the repo root:
 
 ```
-python -m unittest discover tests
+pip install -r requirements-dev.txt
+python -m pytest tests
 ```
+
+GitHub Actions runs the same tests on Windows after every push (`.github/workflows/tests.yml`).
