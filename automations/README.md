@@ -144,8 +144,11 @@ A shared `.running.lock` file prevents both paths from firing the same automatio
 - `tests/test_validate_config.py` checks the automation.json check: schedule times, days,
   `every_minutes`, `timeout_minutes` and the other fields. A file that fails it shows its
   errors in the Automations tab and is never scheduled.
+- `tests/test_origin_guard.py` checks that only the app's own localhost page can open a
+  terminal or call the API (see `origin_guard.py`).
 
-Run them from the repo root (they need the packages in `requirements.txt`):
+Run them from the repo root (the cwd and config tests need the packages in
+`requirements.txt`, which install on any OS):
 
 ```
 python -m unittest discover tests
