@@ -1,0 +1,27 @@
+name: Tests
+
+# Runs the test suite on every push to any branch. Use "Run workflow" on the
+# Actions tab to run it by hand.
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  test:
+    # The app is Windows-only (pywinpty), so test where it really runs.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Check syntax
+        run: python -c "import py_compile; [py_compile.compile(f, doraise=True) for f in ('multi_claude.py', 'automation_engine.py', 'run_automation.py')]"
+      - name: Run tests
+        run: python -m pytest tests -v
