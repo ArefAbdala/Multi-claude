@@ -3,6 +3,10 @@
 Each panel is a real interactive terminal running `claude`.
 Uses xterm.js in the browser and PTY on the backend.
 Run this file and open http://localhost:8765 in your browser.
+
+The token bar under the header shows tokens for the active panel's last message
+and session, and today's total for all Claude Code use on this PC. Counts come
+from Claude Code's own session logs; see token_usage.py for how they're counted.
 """
 
 from __future__ import annotations
@@ -27,7 +31,9 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import HTMLResponse
 from winpty import PtyProcess
 
+import token_usage
 import automation_engine
+from origin_guard import OriginGuard
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 log = logging.getLogger("multi_claude")
@@ -45,6 +51,8 @@ async def _lifespan(_app):
 
 
 app = FastAPI(lifespan=_lifespan)
+# Only this app's own localhost page may use the API or open a terminal (see origin_guard.py).
+app.add_middleware(OriginGuard)
 app.include_router(automation_engine.router)
 
 CLAUDE_CLI = shutil.which("claude")
@@ -54,6 +62,8 @@ _server_start = time.time()
 _active_ptys: dict = {}
 # Rolling output buffers for cross-session context: panel_id → deque of text lines
 _panel_buffers: dict[str, collections.deque] = {}
+# Token counts for the token bar, read from Claude Code's own session logs
+_token_tracker = token_usage.TokenTracker()
 # Circular log of notable events (session deaths, spawn errors)
 _event_log: collections.deque = collections.deque(maxlen=100)
 # Thread safety for shared state
@@ -284,6 +294,14 @@ async def get_context():
     return {"panels": panels_out}
 
 
+@app.get("/api/tokens")
+async def get_tokens():
+    """Token counts for the bar at the top: today's total and each panel's last message and session."""
+    with _state_lock:
+        sessions = {pid: info.get("session_id") for pid, info in _active_ptys.items()}
+    return await asyncio.to_thread(_token_tracker.snapshot, sessions)
+
+
 @app.post("/api/panels/{panel_id}/inject")
 async def inject_text(panel_id: str, request: Request):
     """Write text directly into a panel's PTY stdin (types it as user input)."""
@@ -381,7 +399,9 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
     env = os.environ.copy()
     env.pop("CLAUDECODE", None)
 
-    cmd = [CLAUDE_CLI, "--model", model] + extra_flags
+    # Start with a known session id so the token bar can find this panel's log
+    sid_flags, session_id = token_usage.session_flags(extra_flags)
+    cmd = [CLAUDE_CLI, "--model", model] + extra_flags + sid_flags
     # Teach the session how to create automations ("do this in automation")
     if "--append-system-prompt-file" not in extra_flags and "--append-system-prompt" not in extra_flags:
         cmd += automation_engine.panel_spawn_flags()
@@ -409,6 +429,7 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
             "dir": resolved_dir,
             "pty": pty,
             "name": panel_name,
+            "session_id": session_id,
         }
 
     loop = asyncio.get_running_loop()
@@ -628,6 +649,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
 
   /* ── Panel grid ───────────────────────────────────────────── */
+  /* ── Token bar ────────────────────────────────────────────── */
+  #token-bar {
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    padding: 5px 14px; font-size: 12px; color: var(--text-dim);
+    background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  #token-bar .tk-label { font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+  #token-bar .tk-item { display: inline-flex; align-items: baseline; gap: 6px; cursor: help; }
+  #token-bar .tk-val { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  #token-bar .tk-panel { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
+  .panel-header .tok {
+    font-size: 11px; color: var(--text-dim); flex-shrink: 0; cursor: help;
+    font-variant-numeric: tabular-nums;
+  }
+
   #panels {
     display: grid;
     flex: 1;
@@ -1168,6 +1204,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
   </div>
 </div>
 
+<div id="token-bar">
+  <span class="tk-label">Tokens</span>
+  <span class="tk-item" id="tk-last" title="Tokens for the last message you sent in the active panel">Last message <span class="tk-val">&mdash;</span></span>
+  <span class="tk-item" id="tk-session" title="Tokens for the active panel's session so far">This session <span class="tk-val">&mdash;</span></span>
+  <span class="tk-item" id="tk-today" title="All Claude Code use on this PC since midnight, automation runs included">Today <span class="tk-val">&mdash;</span></span>
+  <span class="tk-panel" id="tk-panel"></span>
+</div>
+
 <div id="panels"></div>
 
 <div id="automations-view">
@@ -1382,6 +1426,7 @@ function createPanel(panelId, projectDir, model, name, flags) {
   el.innerHTML =
     '<div class="panel-header" draggable="true" title="Project: ' + esc(projectDir) + ' — drag to reorder, click to focus">' +
       '<span class="title" ondblclick="renamePanel(\'' + panelId + '\', event)" title="Double-click to rename this panel">' + esc(displayName) + '</span>' +
+      '<span class="tok" title="Tokens used in this session">&mdash;</span>' +
       '<span class="status disconnected" title="WebSocket connection status to the terminal process">connecting</span>' +
       '<button class="hdr-btn q-btn" onclick="openQueue(\'' + panelId + '\'); event.stopPropagation();" title="Prompt queue: line up prompts that are sent one by one when this session is idle">\u2630<span class="q-count"></span></button>' +
       '<button class="hdr-btn" onclick="syncContext(\'' + panelId + '\'); event.stopPropagation();" title="Sync context from other sessions">\u21C4</button>' +
@@ -2452,6 +2497,66 @@ function pollQueues() {
   }).catch(function() {});
 }
 setInterval(pollQueues, 3000);
+
+// ── Token bar ─────────────────────────────────────────────────────────────────
+// Tokens = input + cache writes + output. Cache reads (the conversation re-read
+// from the prompt cache every turn) are shown in the tooltip only.
+
+function fmtTokens(n) {
+  if (typeof n !== 'number') return '\u2014';
+  if (n < 1000) return String(n);
+  if (n < 1e6) return (n / 1000).toFixed(n < 10000 ? 1 : 0) + 'k';
+  return (n / 1e6).toFixed(2) + 'M';
+}
+
+function tokenTip(label, t) {
+  if (!t) return label;
+  return label + '\n' +
+    'Input: ' + t.input.toLocaleString() + '\n' +
+    'Cache writes: ' + t.cache_write.toLocaleString() + '\n' +
+    'Output: ' + t.output.toLocaleString() + '\n' +
+    'Cache reads (not counted): ' + t.cache_read.toLocaleString() + '\n' +
+    'API calls: ' + t.messages.toLocaleString();
+}
+
+function setTokenItem(id, label, t, unknownText) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  el.querySelector('.tk-val').textContent = t ? fmtTokens(t.tokens) : '\u2014';
+  el.title = t ? tokenTip(label, t) : (unknownText || label);
+}
+
+var UNKNOWN_SESSION = "This panel was started with --continue or --resume, so its session log can't be matched.";
+
+function pollTokens() {
+  apiJson('GET', '/api/tokens').then(function(d) {
+    var byPanel = d.panels || {};
+    panels.forEach(function(p) {
+      var chip = p.element.querySelector('.tok');
+      if (!chip) return;
+      var info = byPanel[p.id];
+      if (info && info.session_id) {
+        chip.textContent = fmtTokens(info.session.tokens);
+        chip.title = tokenTip('Tokens in this session', info.session) +
+          '\n\nLast message: ' + fmtTokens(info.last.tokens);
+      } else {
+        chip.textContent = '\u2014';
+        chip.title = info ? UNKNOWN_SESSION : 'No running Claude session';
+      }
+    });
+    var shown = panels.find(function(p) { return p.id === activePanelId; }) || panels[0];
+    var info = shown ? byPanel[shown.id] : null;
+    var known = info && info.session_id;
+    setTokenItem('tk-last', 'Last message in ' + (shown ? shown.name || 'this panel' : 'the active panel'),
+      known ? info.last : null, info ? UNKNOWN_SESSION : null);
+    setTokenItem('tk-session', 'This session (' + (shown ? shown.name || 'this panel' : 'active panel') + ')',
+      known ? info.session : null, info ? UNKNOWN_SESSION : null);
+    setTokenItem('tk-today', 'Today (' + d.date + '): all Claude Code use on this PC, automation runs included', d.today);
+    document.getElementById('tk-panel').textContent = shown ? (shown.name || '') : '';
+  }).catch(function() {});
+}
+setInterval(pollTokens, 3000);
+pollTokens();
 
 function openQueue(panelId) {
   var panel = panels.find(function(p) { return p.id === panelId; });

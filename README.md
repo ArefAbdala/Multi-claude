@@ -5,6 +5,11 @@ browser is a real interactive `claude` terminal (xterm.js in the page, a PTY on 
 backend). It also runs **automations**: saved Claude tasks that run on demand or on a
 schedule.
 
+A token bar under the header shows the tokens for the active panel's last message, its
+session so far, and today's total for all Claude Code use on the PC. Only the app's own
+localhost page can open a terminal or call the API, so other websites open in your
+browser can't reach it.
+
 It runs on **Windows**: the terminal backend uses `pywinpty`.
 
 ## Requirements
@@ -52,18 +57,24 @@ python run_automation.py --remove-schedules  # remove them again
 ## Project layout
 
 - `multi_claude.py`: the web server and the browser UI
+- `origin_guard.py`: lets only the app's own localhost page use the API and terminals
+- `token_usage.py`: reads Claude Code's session logs to count tokens for the token bar
 - `automation_engine.py`: automation runner, scheduler, approvals and the `/api/automations/*` endpoints
 - `run_automation.py`: standalone runner used by Windows Task Scheduler
 - `automations/`: automation definitions
 - `tests/`: unit tests
+- `.github/workflows/tests.yml`: runs the tests on Windows on every push
 
 ## Tests
 
-From the repo root, with the packages in `requirements.txt` installed:
+From the repo root, install the app's packages plus pytest once, then run the suite:
 
 ```
-python -m unittest discover tests
+pip install -r requirements-dev.txt
+python -m pytest tests
 ```
+
+GitHub Actions runs the same suite on Windows on every push (the **Tests** workflow).
 
 ## Logs
 

@@ -1,0 +1,284 @@
+"""Token counts for the token bar at the top of Multi-Claude.
+
+Claude Code writes every conversation to a JSONL log under
+``~/.claude/projects/<project>/<session-id>.jsonl`` (or ``$CLAUDE_CONFIG_DIR/projects``).
+Each assistant reply in that log carries the API ``usage`` block, so the logs are
+the one place that has real token counts for interactive panels *and* for
+headless automation runs (``claude -p`` writes the same logs).
+
+What counts as "tokens" here:
+  tokens = input + cache writes + output
+Cache reads (the earlier conversation re-read from the prompt cache on every
+turn) are kept separately as ``cache_read`` and shown only in the tooltip:
+they grow with every turn of a long session and would swamp the numbers.
+
+Panels are tied to their log by starting ``claude`` with ``--session-id <uuid>``
+(see ``session_flags``). A "message" is everything Claude did for one prompt you
+sent: all API calls from that prompt until the next one, tool calls and
+subagents included.
+
+The daily total is every Claude Code log entry on this PC with a timestamp in
+the local day, so it also counts automation runs and Claude Code used outside
+Multi-Claude.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_RESUME_FLAGS = ("-r", "--resume", "-c", "--continue")
+_FIELDS = ("input", "cache_write", "cache_read", "output")
+
+
+def projects_dir() -> Path:
+    """Where Claude Code keeps its session logs."""
+    base = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(base).expanduser() if base else Path.home() / ".claude") / "projects"
+
+
+def _flag_value(flags: list[str], names: tuple[str, ...]) -> tuple[bool, str | None]:
+    """Is one of ``names`` in ``flags``, and the value after it (``--x v`` or ``--x=v``)."""
+    for i, f in enumerate(flags):
+        for n in names:
+            if f == n:
+                nxt = flags[i + 1] if i + 1 < len(flags) else None
+                return True, (nxt if nxt and not nxt.startswith("-") else None)
+            if f.startswith(n + "="):
+                return True, f[len(n) + 1:]
+    return False, None
+
+
+def session_flags(extra_flags: list[str]) -> tuple[list[str], str | None]:
+    """Flags to add so we know which log belongs to a panel.
+
+    Returns (flags_to_add, session_id). session_id is None when the panel's
+    session can't be known up front (e.g. ``--continue`` without ``--fork-session``).
+    """
+    has_sid, sid = _flag_value(extra_flags, ("--session-id",))
+    if has_sid:
+        return [], sid
+    resuming, resume_val = _flag_value(extra_flags, _RESUME_FLAGS)
+    if resuming and "--fork-session" not in extra_flags:
+        # Resuming keeps writing to the resumed session's log
+        return [], (resume_val if resume_val and _UUID_RE.match(resume_val) else None)
+    new_id = str(uuid.uuid4())
+    return ["--session-id", new_id], new_id
+
+
+def _parse_ts(value) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        ts = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
+def _is_prompt(entry: dict) -> bool:
+    """A message the person typed (not a tool result, subagent or meta entry)."""
+    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
+        return False
+    content = (entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return bool(content.strip())
+    if isinstance(content, list):
+        kinds = {c.get("type") for c in content if isinstance(c, dict)}
+        return "tool_result" not in kinds and bool(kinds & {"text", "image"})
+    return False
+
+
+def usage_from_entry(entry: dict) -> tuple[str, dict] | None:
+    """(dedupe key, counts) for an assistant entry that carries usage, else None.
+
+    Claude Code writes one log line per content block of a reply, each repeating
+    the reply's usage, so lines are de-duplicated by the API message id.
+    """
+    if entry.get("type") != "assistant":
+        return None
+    msg = entry.get("message") or {}
+    u = msg.get("usage")
+    if not isinstance(u, dict):
+        return None
+    key = msg.get("id") or entry.get("requestId") or entry.get("uuid")
+    if not key:
+        return None
+
+    def n(name):
+        v = u.get(name)
+        return int(v) if isinstance(v, (int, float)) else 0
+
+    return key, {
+        "input": n("input_tokens"),
+        "cache_write": n("cache_creation_input_tokens"),
+        "cache_read": n("cache_read_input_tokens"),
+        "output": n("output_tokens"),
+    }
+
+
+def empty_totals() -> dict:
+    return {**{f: 0 for f in _FIELDS}, "tokens": 0, "messages": 0}
+
+
+def _add(total: dict, counts: dict) -> None:
+    for f in _FIELDS:
+        total[f] += counts[f]
+    total["tokens"] += counts["input"] + counts["cache_write"] + counts["output"]
+    total["messages"] += 1  # API calls
+
+
+class _LogFile:
+    """Incrementally parsed log file: only new bytes are read on each refresh."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.offset = 0
+        self.partial = b""
+        self.records: dict[str, dict] = {}   # message id -> {counts..., "ts"}
+        self.last_prompt: datetime | None = None
+
+    def refresh(self) -> None:
+        try:
+            size = self.path.stat().st_size
+        except OSError:
+            return
+        if size < self.offset:  # rewritten/truncated: start over
+            self.__init__(self.path)
+        if size == self.offset:
+            return
+        try:
+            with open(self.path, "rb") as fh:
+                fh.seek(self.offset)
+                chunk = fh.read()
+        except OSError:
+            return
+        self.offset += len(chunk)
+        data = self.partial + chunk
+        lines = data.split(b"\n")
+        self.partial = lines.pop()  # last piece may be a half-written line
+        for line in lines:
+            self._take(line)
+
+    def _take(self, line: bytes) -> None:
+        line = line.strip()
+        if not line:
+            return
+        try:
+            entry = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            return
+        if not isinstance(entry, dict):
+            return
+        ts = _parse_ts(entry.get("timestamp"))
+        if _is_prompt(entry):
+            if ts and (self.last_prompt is None or ts >= self.last_prompt):
+                self.last_prompt = ts
+            return
+        got = usage_from_entry(entry)
+        if not got:
+            return
+        key, counts = got
+        prev = self.records.get(key)
+        if prev:  # same reply logged again: keep the largest count of each kind
+            for f in _FIELDS:
+                prev[f] = max(prev[f], counts[f])
+        else:
+            self.records[key] = {**counts, "ts": ts}
+
+
+class TokenTracker:
+    """Reads Claude Code logs and sums tokens per message, per session and per day."""
+
+    def __init__(self, root: Path | None = None, cache_seconds: float = 2.0):
+        self.root = root
+        self.cache_seconds = cache_seconds
+        self._files: dict[Path, _LogFile] = {}
+        self._session_paths: dict[str, Path] = {}
+        self._lock = threading.Lock()
+        self._cached: tuple[float, tuple, dict] | None = None
+
+    def _root(self) -> Path:
+        return self.root if self.root is not None else projects_dir()
+
+    def _file(self, path: Path) -> _LogFile:
+        lf = self._files.get(path)
+        if lf is None:
+            lf = self._files[path] = _LogFile(path)
+        lf.refresh()
+        return lf
+
+    def _session_files(self, root: Path, sid: str) -> list[Path]:
+        """The session's own log plus any subagent logs kept beside it."""
+        main = self._session_paths.get(sid)
+        if main is None or not main.exists():
+            found = sorted(root.glob(f"*/{sid}.jsonl"))
+            if not found:
+                return []
+            main = self._session_paths[sid] = found[0]
+        return [main] + sorted(main.with_suffix("").glob("**/*.jsonl"))
+
+    def snapshot(self, panel_sessions: dict[str, str | None], now: datetime | None = None) -> dict:
+        """Totals for today and for each panel's session.
+
+        panel_sessions maps panel id -> Claude session id (or None if unknown).
+        """
+        key = tuple(sorted((k, v or "") for k, v in panel_sessions.items()))
+        with self._lock:
+            mono = time.monotonic()
+            if (now is None and self._cached and self._cached[1] == key
+                    and mono - self._cached[0] < self.cache_seconds):
+                return self._cached[2]
+            result = self._compute(panel_sessions, now)
+            if now is None:
+                self._cached = (mono, key, result)
+            return result
+
+    def _compute(self, panel_sessions: dict, now: datetime | None) -> dict:
+        root = self._root()
+        local_now = (now or datetime.now(timezone.utc)).astimezone()
+        today = local_now.date()
+        midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+        today_total = empty_totals()
+        seen: set[str] = set()
+        if root.is_dir():
+            for path in root.rglob("*.jsonl"):
+                try:
+                    if path.stat().st_mtime < midnight:
+                        continue  # untouched since before today: nothing from today in it
+                except OSError:
+                    continue
+                for k, rec in self._file(path).records.items():
+                    if k in seen or rec["ts"] is None or rec["ts"].astimezone().date() != today:
+                        continue
+                    seen.add(k)
+                    _add(today_total, rec)
+
+        panels = {}
+        for pid, sid in panel_sessions.items():
+            session, last = empty_totals(), empty_totals()
+            found = False
+            if sid and root.is_dir():
+                files = [self._file(p) for p in self._session_files(root, sid)]
+                found = bool(files)
+                last_prompt = files[0].last_prompt if files else None
+                seen_s: set[str] = set()
+                for lf in files:
+                    for k, rec in lf.records.items():
+                        if k in seen_s:
+                            continue
+                        seen_s.add(k)
+                        _add(session, rec)
+                        if last_prompt and rec["ts"] and rec["ts"] >= last_prompt:
+                            _add(last, rec)
+            panels[pid] = {"session_id": sid, "found": found, "session": session, "last": last}
+
+        return {"date": today.isoformat(), "today": today_total, "panels": panels}

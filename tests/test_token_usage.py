@@ -1,0 +1,198 @@
+"""Tests for the token bar's counting (token_usage.py).
+
+Run from the repo root:  python -m unittest discover tests
+"""
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import token_usage as tu  # noqa: E402
+
+SID = "11111111-2222-3333-4444-555555555555"
+NOW = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
+
+
+def ts(minutes=0, base=NOW):
+    return (base + timedelta(minutes=minutes)).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def prompt(text, minutes):
+    return {"type": "user", "message": {"role": "user", "content": text}, "timestamp": ts(minutes)}
+
+
+def tool_result(minutes):
+    return {"type": "user", "timestamp": ts(minutes),
+            "message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]}}
+
+
+def reply(msg_id, minutes, inp=0, cw=0, cr=0, out=0, base=NOW):
+    return {"type": "assistant", "timestamp": ts(minutes, base), "requestId": "req_" + msg_id,
+            "message": {"id": msg_id, "role": "assistant", "content": [{"type": "text", "text": "hi"}],
+                        "usage": {"input_tokens": inp, "cache_creation_input_tokens": cw,
+                                  "cache_read_input_tokens": cr, "output_tokens": out}}}
+
+
+def write_log(path: Path, entries, mode="w"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, mode, encoding="utf-8") as fh:
+        for e in entries:
+            fh.write(json.dumps(e) + "\n")
+
+
+class SessionFlagsTests(unittest.TestCase):
+    def test_new_session_gets_an_id(self):
+        add, sid = tu.session_flags(["--verbose"])
+        self.assertEqual(add, ["--session-id", sid])
+        self.assertRegex(sid, tu._UUID_RE)
+
+    def test_own_session_id_is_kept(self):
+        self.assertEqual(tu.session_flags(["--session-id", SID]), ([], SID))
+        self.assertEqual(tu.session_flags(["--session-id=" + SID]), ([], SID))
+
+    def test_resume_with_id_uses_that_session(self):
+        self.assertEqual(tu.session_flags(["--resume", SID]), ([], SID))
+
+    def test_continue_is_unknown(self):
+        self.assertEqual(tu.session_flags(["--continue"]), ([], None))
+        self.assertEqual(tu.session_flags(["-r"]), ([], None))
+
+    def test_fork_session_gets_new_id(self):
+        add, sid = tu.session_flags(["--resume", SID, "--fork-session"])
+        self.assertEqual(add, ["--session-id", sid])
+        self.assertNotEqual(sid, SID)
+
+
+class EntryTests(unittest.TestCase):
+    def test_prompt_detection(self):
+        self.assertTrue(tu._is_prompt(prompt("hello", 0)))
+        self.assertFalse(tu._is_prompt(tool_result(0)))
+        self.assertFalse(tu._is_prompt({**prompt("x", 0), "isSidechain": True}))
+        self.assertFalse(tu._is_prompt({**prompt("x", 0), "isMeta": True}))
+        self.assertFalse(tu._is_prompt(reply("m", 0, out=1)))
+
+    def test_usage_from_entry(self):
+        key, c = tu.usage_from_entry(reply("msg_1", 0, inp=3, cw=10, cr=100, out=7))
+        self.assertEqual(key, "msg_1")
+        self.assertEqual(c, {"input": 3, "cache_write": 10, "cache_read": 100, "output": 7})
+        self.assertIsNone(tu.usage_from_entry(prompt("x", 0)))
+
+
+class TrackerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.log = self.root / "C--Users-me-home" / f"{SID}.jsonl"
+        self.tracker = tu.TokenTracker(self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def snap(self, sessions=None):
+        return self.tracker.snapshot(sessions or {"p1": SID}, now=NOW + timedelta(hours=1))
+
+    def test_session_last_message_and_today(self):
+        write_log(self.log, [
+            prompt("first", 0),
+            reply("a", 1, inp=10, cw=100, cr=1000, out=20),
+            tool_result(2),                       # not a new message
+            reply("b", 3, inp=5, cr=1100, out=30),
+            prompt("second", 10),
+            reply("c", 11, inp=4, cw=50, cr=1200, out=6),
+        ])
+        s = self.snap()
+        p = s["panels"]["p1"]
+        self.assertTrue(p["found"])
+        self.assertEqual(p["session"]["tokens"], 10 + 100 + 20 + 5 + 30 + 4 + 50 + 6)
+        self.assertEqual(p["session"]["cache_read"], 3300)
+        self.assertEqual(p["session"]["messages"], 3)
+        self.assertEqual(p["last"]["tokens"], 4 + 50 + 6)
+        self.assertEqual(s["today"]["tokens"], p["session"]["tokens"])
+        self.assertEqual(s["date"], NOW.date().isoformat())
+
+    def test_repeated_reply_lines_count_once(self):
+        write_log(self.log, [
+            prompt("hi", 0),
+            reply("a", 1, inp=10, out=2),
+            reply("a", 1, inp=10, out=40),  # same reply, next content block, final output count
+        ])
+        p = self.snap()["panels"]["p1"]
+        self.assertEqual(p["session"]["tokens"], 50)
+        self.assertEqual(p["session"]["messages"], 1)
+
+    def test_new_lines_are_picked_up(self):
+        write_log(self.log, [prompt("hi", 0), reply("a", 1, out=5)])
+        self.assertEqual(self.snap()["panels"]["p1"]["session"]["tokens"], 5)
+        # Half-written line: not counted until it is complete
+        with open(self.log, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(reply("b", 2, out=7))[:20])
+        self.assertEqual(self.snap()["panels"]["p1"]["session"]["tokens"], 5)
+        with open(self.log, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(reply("b", 2, out=7))[20:] + "\n")
+        self.assertEqual(self.snap()["panels"]["p1"]["session"]["tokens"], 12)
+
+    def test_today_counts_only_local_today_and_all_logs(self):
+        yesterday = NOW - timedelta(days=1)
+        write_log(self.log, [reply("old", 0, out=1000, base=yesterday), reply("a", 0, out=5)])
+        # An automation run (claude -p) in another project folder
+        write_log(self.root / "other-project" / "run.jsonl", [reply("b", 0, inp=3, out=4)])
+        s = self.snap()
+        self.assertEqual(s["today"]["tokens"], 12)
+        self.assertEqual(s["panels"]["p1"]["session"]["tokens"], 1005)
+
+    def test_files_untouched_since_before_today_are_skipped(self):
+        old = self.root / "x" / "old.jsonl"
+        write_log(old, [reply("z", 0, out=99)])  # dated today, but the file is old
+        two_days = time.time() - 2 * 86400
+        os.utime(old, (two_days, two_days))
+        self.assertEqual(self.snap({})["today"]["tokens"], 0)
+
+    def test_same_reply_in_two_logs_counts_once_today(self):
+        # Resuming can copy earlier replies into a new log
+        write_log(self.log, [reply("a", 0, out=5)])
+        write_log(self.root / "C--Users-me-home" / "copy.jsonl", [reply("a", 0, out=5)])
+        self.assertEqual(self.snap()["today"]["tokens"], 5)
+
+    def test_subagent_logs_count_toward_session(self):
+        write_log(self.log, [prompt("go", 0), reply("a", 1, out=5)])
+        write_log(self.log.with_suffix("") / "subagents" / "agent-1.jsonl", [reply("s", 2, out=8)])
+        p = self.snap()["panels"]["p1"]
+        self.assertEqual(p["session"]["tokens"], 13)
+        self.assertEqual(p["last"]["tokens"], 13)
+
+    def test_unknown_or_missing_session(self):
+        s = self.snap({"p1": None, "p2": "99999999-2222-3333-4444-555555555555"})
+        self.assertFalse(s["panels"]["p1"]["found"])
+        self.assertFalse(s["panels"]["p2"]["found"])
+        self.assertEqual(s["panels"]["p2"]["session"]["tokens"], 0)
+
+    def test_missing_root(self):
+        t = tu.TokenTracker(self.root / "nope")
+        s = t.snapshot({"p1": SID}, now=NOW)
+        self.assertEqual(s["today"]["tokens"], 0)
+
+    def test_bad_lines_are_ignored(self):
+        self.log.parent.mkdir(parents=True)
+        self.log.write_text("not json\n[1,2]\n" + json.dumps(reply("a", 0, out=3)) + "\n", encoding="utf-8")
+        self.assertEqual(self.snap()["panels"]["p1"]["session"]["tokens"], 3)
+
+    def test_config_dir_env(self):
+        old = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = self.tmp.name
+        try:
+            self.assertEqual(tu.projects_dir(), self.root / "projects")
+        finally:
+            if old is None:
+                os.environ.pop("CLAUDE_CONFIG_DIR")
+            else:
+                os.environ["CLAUDE_CONFIG_DIR"] = old
+
+
+if __name__ == "__main__":
+    unittest.main()
