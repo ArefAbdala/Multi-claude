@@ -315,8 +315,8 @@ async def restart_server():
         for pty in ptys:
             try:
                 pty.terminate()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("Could not stop a terminal before restart: %s", exc)
         os.execv(sys.executable, [sys.executable] + argv)
 
     asyncio.ensure_future(_do_restart())
@@ -451,8 +451,9 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
     async def safe_close(ws):
         try:
             await ws.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            # Usually the browser already closed the socket; harmless.
+            log.debug("WebSocket close on %s failed: %s", panel_id[:8], exc)
 
     read_thread = threading.Thread(target=reader, daemon=True)
     read_thread.start()
@@ -473,8 +474,9 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
                         if ctrl.get("type") == "resize":
                             try:
                                 pty.setwinsize(ctrl["rows"], ctrl["cols"])
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                # Resizes fire often while dragging; keep this quiet.
+                                log.debug("Resize failed on %s: %s", panel_id[:8], exc)
                             continue
                         if ctrl.get("type") == "set_name" and ctrl.get("name"):
                             with _state_lock:
@@ -490,8 +492,8 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
 
     except WebSocketDisconnect:
         pass
-    except Exception:
-        pass
+    except Exception as exc:
+        log.warning("Terminal session %s ended on an error: %s", panel_id[:8], exc, exc_info=True)
     finally:
         closed.set()
         with _state_lock:
@@ -502,8 +504,8 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
             _panel_last_sent.pop(panel_id, None)
         try:
             pty.terminate()
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("Could not stop the terminal for %s: %s", panel_id[:8], exc)
 
 
 # ── HTML/JS Frontend ──────────────────────────────────────────────────────────
