@@ -26,6 +26,9 @@ import time
 import uuid
 from pathlib import Path
 
+# One shared copy: the server and this runner must pick the same working folder.
+from automation_engine import _resolve_cwd
+
 # ── Paths (mirror automation_engine.py) ───────────────────────────────────────
 
 ROOT = Path(__file__).resolve().parent
@@ -103,13 +106,6 @@ def _loads_lenient(text: str):
         return json.loads(text)
     except json.JSONDecodeError:
         return json.loads(re.sub(r'\\(?![\\"/bfnrtu])', r'\\\\', text))
-
-
-def _resolve_cwd(cwd: str, base: Path | None = None) -> Path:
-    p = Path(os.path.expandvars(os.path.expanduser(cwd or ".")))
-    if not p.is_absolute():
-        p = (base or ROOT) / p
-    return p.resolve()
 
 
 def read_config(slug: str) -> dict:
