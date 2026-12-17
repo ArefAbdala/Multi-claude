@@ -64,9 +64,9 @@ automations/.generated/
 | `model` | `sonnet` (default), `opus`, `haiku`, or a full model id. |
 | `permission_mode` | `bypassPermissions` (fully unattended, the default), `auto`, `acceptEdits`, `dontAsk`, or `plan`. |
 | `high_impact` | `true` means scheduled runs wait for **Approve** in the UI instead of running on their own. |
-| `schedule` | `null` (run on demand), `{"every_minutes": N}`, or `{"daily_at": "HH:MM", "days": [...]}`. `days` is optional (default: every day) and uses `mon`…`sun`. Times are local. |
+| `schedule` | `null` (run on demand), `{"every_minutes": N}` (N a whole number, 1 or more), or `{"daily_at": "HH:MM", "days": [...]}`. `days` is optional (default: every day) and uses `mon`…`sun`. Times are local. |
 | `target` | `"headless"` (default) runs `claude -p` in the background. `{"panel": "<panel name>"}` instead types the prompt into the open terminal panel with that name, queued until it is idle. |
-| `timeout_minutes` | The run is killed after this long. Default 30. |
+| `timeout_minutes` | The run is killed after this long. A number above 0 (`true`/`false` are not numbers here). Default 30. |
 
 ## prompt.md
 
@@ -138,9 +138,14 @@ A shared `.running.lock` file prevents both paths from firing the same automatio
 
 ## Tests
 
-`tests/test_resolve_cwd.py` checks how a run's working folder is chosen: relative `cwd`
-values resolve against the repo the automation lives in, for this repo and for sibling
-repos. Run it from the repo root (it needs the packages in `requirements.txt`):
+- `tests/test_resolve_cwd.py` checks how a run's working folder is chosen: relative `cwd`
+  values resolve against the repo the automation lives in, for this repo and for sibling
+  repos.
+- `tests/test_validate_config.py` checks the automation.json check: schedule times, days,
+  `every_minutes`, `timeout_minutes` and the other fields. A file that fails it shows its
+  errors in the Automations tab and is never scheduled.
+
+Run them from the repo root (they need the packages in `requirements.txt`):
 
 ```
 python -m unittest discover tests
