@@ -1157,20 +1157,49 @@ function _applyGitSync(d) {
   }
 }
 
+// Why the badge could not get a status, in words the user can act on.
+function _gitSyncProblem(err) {
+  if (err && err.http) {
+    if (err.http === 403) return ['blocked', 'The server refused this page (HTTP 403). Open the app at http://localhost:8765 or http://127.0.0.1:8765 exactly, not through another address.'];
+    if (err.http >= 500) return ['server error', 'The server hit an error reading git status (HTTP ' + err.http + '). Check its terminal window for the traceback.'];
+    return ['HTTP ' + err.http, 'Unexpected answer from /git-status (HTTP ' + err.http + ').'];
+  }
+  if (err && err.badBody) return ['bad reply', 'The server answered, but not with git status. It may be an older version \u2014 restart the app.'];
+  return ['server offline', 'The browser could not reach the server (stopped, restarting, or the PC just woke from sleep).'];
+}
+
+var _gitSyncRetry = null, _gitSyncFails = 0;
+
 function refreshGitSync() {
   var el = document.getElementById('git-sync');
   if (!el) return;
+  clearTimeout(_gitSyncRetry);
   el.className = 'checking';
   el.textContent = 'checking\u2026';
-  fetch('/git-status?force=true').then(function(r) { return r.json(); }).then(_applyGitSync)
-    .catch(function() {
-      el.className = 'checking'; el.textContent = 'unknown';
-      el.title = 'Could not reach server. Click to retry.';
+  fetch('/git-status?force=true')
+    .then(function(r) {
+      if (!r.ok) throw { http: r.status };
+      return r.json().catch(function() { throw { badBody: true }; });
+    })
+    .then(function(d) { _gitSyncFails = 0; _applyGitSync(d); })
+    .catch(function(err) {
+      var info = _gitSyncProblem(err);
+      _gitSyncFails++;
+      // Retry soon (5 s, 10 s, ... up to 60 s) so a restart or wake-from-sleep heals itself
+      var wait = Math.min(60000, 5000 * _gitSyncFails);
+      el.className = 'checking';
+      el.textContent = info[0];
+      el.title = info[1] + '\nRetrying in ' + Math.round(wait / 1000) + ' s. Click to retry now.';
+      console.warn('git sync badge:', info[0], err);
+      _gitSyncRetry = setTimeout(refreshGitSync, wait);
     });
 }
 
 refreshGitSync();
 setInterval(refreshGitSync, 120000);
+// Coming back to the tab or regaining network: check now instead of showing a stale badge
+document.addEventListener('visibilitychange', function() { if (!document.hidden) refreshGitSync(); });
+window.addEventListener('online', refreshGitSync);
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
