@@ -160,6 +160,11 @@
     font-size: 13px; color: var(--text-dim); white-space: pre;
   }
   #panels.has-maximized .panel:not(.maximized) { display: none; }
+  .panel.ext-hidden { display: none; }
+  .panel-header .ext-btns { display: inline-flex; flex-shrink: 0; }
+  .panel-header .ext-btn { width: 20px; }
+  .panel-header .ext-reset { display: none; }
+  .panel.extended .ext-reset { display: inline-block; }
 
   .panel {
     display: flex;

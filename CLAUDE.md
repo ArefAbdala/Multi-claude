@@ -20,3 +20,9 @@ Every time code is changed, you MUST complete ALL of these steps in order before
 - `automation_engine.py`: runner, scheduler, approvals and the builder endpoint (`/api/automations/*`).
 - `automations/<slug>/`: one folder per automation (`automation.json` + `prompt.md`). The format is in `automations/README.md`.
 - When the user says "do this in automation", "automate X" or similar, use the `automation` skill: define an automation, don't do the task.
+
+## Privacy
+
+- Never commit the user's personal information (name, email address, phone, home paths like `C:/Users/<name>/...`, tokens, keys, `.env` files, or contents of `~/.claude.json`) in code, tests, docs, automations or commit messages. Use placeholders such as `you@example.com` and `Your Name`.
+- Before every commit, check `git diff --cached` for such data and remove it first.
+- The git author identity set in git config is the one allowed exception; never copy it into files.

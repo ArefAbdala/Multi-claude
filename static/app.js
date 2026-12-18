@@ -197,6 +197,13 @@ function createPanel(panelId, projectDir, model, name, flags, sessionId, insertA
       '<button class="hdr-btn q-btn" onclick="openQueue(\'' + panelId + '\'); event.stopPropagation();" title="Prompt queue: line up prompts that are sent one by one when this session is idle">\u2630<span class="q-count"></span></button>' +
       '<button class="hdr-btn" onclick="pasteClipboardImage(\'' + panelId + '\'); event.stopPropagation();" title="Paste the image on your clipboard into this session (or press Ctrl+V, or drop an image file here)">\u{1F5BC}</button>' +
       '<button class="hdr-btn" onclick="syncContext(\'' + panelId + '\'); event.stopPropagation();" title="Sync context from other sessions">\u21C4</button>' +
+      '<span class="ext-btns">' +
+        '<button class="hdr-btn ext-btn" onclick="extendPanel(\'' + panelId + '\', \'left\'); event.stopPropagation();" title="Extend this session to the left (hides what is there)">\u2190</button>' +
+        '<button class="hdr-btn ext-btn" onclick="extendPanel(\'' + panelId + '\', \'up\'); event.stopPropagation();" title="Extend this session up (hides what is there)">\u2191</button>' +
+        '<button class="hdr-btn ext-btn" onclick="extendPanel(\'' + panelId + '\', \'down\'); event.stopPropagation();" title="Extend this session down (hides what is there)">\u2193</button>' +
+        '<button class="hdr-btn ext-btn" onclick="extendPanel(\'' + panelId + '\', \'right\'); event.stopPropagation();" title="Extend this session to the right (hides what is there)">\u2192</button>' +
+        '<button class="hdr-btn ext-btn ext-reset" onclick="extendPanel(\'' + panelId + '\', \'reset\'); event.stopPropagation();" title="Shrink back to one cell and show the hidden sessions">\u2921</button>' +
+      '</span>' +
       '<button class="hdr-btn" onclick="openPanelMenu(\'' + panelId + '\', event); event.stopPropagation();" title="Add a session next to this one (left / right / up / down). Also: right-click the panel">\u229E</button>' +
       '<button class="hdr-btn" onclick="toggleMaximize(\'' + panelId + '\'); event.stopPropagation();" title="Maximize / restore">&#x26F6;</button>' +
     '</div>' +
@@ -579,10 +586,77 @@ function updateLayout() {
   const rows = Math.max(parseInt(parts[1]), Math.ceil(panels.length / cols));
   container.style.gridTemplateColumns = 'repeat(' + cols + ', 1fr)';
   container.style.gridTemplateRows = 'repeat(' + rows + ', 1fr)';
+  applyExtents(cols, rows);
   setTimeout(function() {
     panels.forEach(function(p) { if (p.fitAddon) p.fitAddon.fit(); });
   }, 50);
   saveLayout();
+}
+
+// ── Extend a panel over its neighbours ───────────────────────────────────────
+// panel.ext = {left, right, up, down}: extra grid cells the panel covers. Panels
+// whose cell falls inside an extended panel are hidden (their sessions keep running).
+
+function extRect(p, i, cols, rows) {
+  const e = p.ext, r = Math.floor(i / cols), c = i % cols;
+  const r0 = Math.max(0, r - e.up), r1 = Math.min(rows - 1, r + e.down);
+  const c0 = Math.max(0, c - e.left), c1 = Math.min(cols - 1, c + e.right);
+  return { r0: r0, r1: r1, c0: c0, c1: c1 };
+}
+
+function rectsOverlap(a, b) {
+  return a.r0 <= b.r1 && b.r0 <= a.r1 && a.c0 <= b.c1 && b.c0 <= a.c1;
+}
+
+function extIsSet(p) {
+  const e = p.ext;
+  return !!e && (e.left || e.right || e.up || e.down);
+}
+
+function applyExtents(cols, rows) {
+  const rects = [];
+  panels.forEach(function(p, i) {
+    const r = Math.floor(i / cols), c = i % cols;
+    let rc = { r0: r, r1: r, c0: c, c1: c };
+    if (extIsSet(p)) {
+      rc = extRect(p, i, cols, rows);
+      // Keep extents disjoint: an older one that now collides is dropped
+      const clash = rects.some(function(o) { return o.panel !== p && rectsOverlap(o.rc, rc); });
+      if (clash) { p.ext = { left: 0, right: 0, up: 0, down: 0 }; rc = { r0: r, r1: r, c0: c, c1: c }; }
+    }
+    rects.push({ panel: p, rc: rc, extended: extIsSet(p) });
+  });
+  panels.forEach(function(p, i) {
+    const rc = rects[i].rc;
+    const hidden = rects.some(function(o, j) {
+      if (j === i || !o.extended) return false;
+      const r = Math.floor(i / cols), c = i % cols;
+      return r >= o.rc.r0 && r <= o.rc.r1 && c >= o.rc.c0 && c <= o.rc.c1;
+    });
+    p.element.classList.toggle('ext-hidden', hidden);
+    p.element.classList.toggle('extended', rects[i].extended);
+    p.element.style.gridRow = (rc.r0 + 1) + ' / ' + (rc.r1 + 2);
+    p.element.style.gridColumn = (rc.c0 + 1) + ' / ' + (rc.c1 + 2);
+  });
+}
+
+function extendPanel(panelId, dir) {
+  const idx = panels.findIndex(function(p) { return p.id === panelId; });
+  if (idx < 0) return;
+  const p = panels[idx];
+  const cols = layoutCols();
+  const rows = Math.max(parseInt(document.getElementById('layout-select').value.split('x')[1]) || 1, Math.ceil(panels.length / cols));
+  const r = Math.floor(idx / cols), c = idx % cols;
+  if (!p.ext) p.ext = { left: 0, right: 0, up: 0, down: 0 };
+  if (dir === 'reset') p.ext = { left: 0, right: 0, up: 0, down: 0 };
+  else {
+    // Grow the grid if the panel is already at its edge in a horizontal direction
+    const limit = { left: c, right: cols - 1 - c, up: r, down: rows - 1 - r }[dir];
+    if (p.ext[dir] >= limit) return;
+    p.ext[dir]++;
+  }
+  setActivePanel(panelId);
+  updateLayout();
 }
 
 // ── Add session next to a panel + panel context menu ─────────────────────────
