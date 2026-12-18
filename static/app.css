@@ -243,6 +243,7 @@
   }
   .panel-header .status.connected { background: rgba(74,222,128,0.1); border-color: rgba(74,222,128,0.25); color: var(--ok); }
   .panel-header .status.connected::before { box-shadow: 0 0 6px var(--ok); animation: pulse 2.4s ease-in-out infinite; }
+  #panels.any-working .panel-header .status.connected::before { animation: none; }
   .panel-header .status.working { background: rgba(251,191,36,0.12); border-color: rgba(251,191,36,0.3); color: var(--warn); }
   .panel-header .status.working::before { box-shadow: 0 0 6px var(--warn); animation: pulse 0.9s ease-in-out infinite; }
   .panel-header .status.disconnected { background: rgba(248,113,113,0.1); border-color: rgba(248,113,113,0.25); color: var(--err); }

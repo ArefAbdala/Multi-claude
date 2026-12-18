@@ -18,6 +18,7 @@ function noteOutput(panel) {
   if (!panel._busy) { panel._busy = true; panel._busySince = now; }
   panel._lastOut = now;
   refreshWorkingBadge(panel, now);
+  syncGreenFlash(now);
 }
 
 // Header badge: green "ready" when Claude is idle, amber "working" while it is producing output
@@ -25,10 +26,22 @@ var WORKING_QUIET_MS = 3000;
 function refreshWorkingBadge(panel, now) {
   var el = panel.element.querySelector('.status');
   if (!el || !(el.classList.contains('connected') || el.classList.contains('working'))) return;
-  var working = !!panel._lastOut && now - panel._lastOut < WORKING_QUIET_MS;
+  var working = panelIsWorking(panel, now);
   if (working === el.classList.contains('working')) return;
   el.className = 'status ' + (working ? 'working' : 'connected');
   el.textContent = working ? 'working' : 'ready';
+}
+
+function panelIsWorking(p, now) {
+  return !!p._lastOut && now - p._lastOut < WORKING_QUIET_MS;
+}
+
+// Green flashes (the "ready" dot pulse, the finished-panel pulse) only run while no session is working
+function syncGreenFlash(now) {
+  var anyWorking = panels.some(function(p) { return panelIsWorking(p, now); });
+  var host = document.getElementById('panels');
+  if (host) host.classList.toggle('any-working', anyWorking);
+  panels.forEach(function(p) { p.element.classList.toggle('attention', !!p.attention && !anyWorking); });
 }
 
 function userIsLooking(panel) {
@@ -37,7 +50,7 @@ function userIsLooking(panel) {
 
 function markAttention(panel) {
   panel.attention = true;
-  panel.element.classList.add('attention');
+  syncGreenFlash(Date.now());
   updateAttentionTitle();
   if (notifyOn && 'Notification' in window && Notification.permission === 'granted' &&
       (document.hidden || !document.hasFocus())) {
@@ -51,7 +64,7 @@ function markAttention(panel) {
 function clearAttention(panel) {
   if (!panel || !panel.attention) return;
   panel.attention = false;
-  panel.element.classList.remove('attention');
+  syncGreenFlash(Date.now());
   updateAttentionTitle();
 }
 
@@ -68,6 +81,7 @@ setInterval(function() {
     p._busy = false;
     if (p._lastOut - p._busySince >= MIN_WORK_MS && !userIsLooking(p)) markAttention(p);
   });
+  syncGreenFlash(now);
 }, 1000);
 
 function clearActiveAttention() {
