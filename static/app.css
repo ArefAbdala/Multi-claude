@@ -163,8 +163,8 @@
   .panel.ext-hidden { display: none; }
   .panel-header .ext-btns { display: inline-flex; flex-shrink: 0; }
   .panel-header .ext-btn { width: 20px; }
-  .panel-header .ext-reset { display: none; }
-  .panel.extended .ext-reset { display: inline-block; }
+  .panel-header .ext-reset, .panel-header .ext-undo { display: none; }
+  .panel.extended .ext-reset, .panel.extended .ext-undo { display: inline-block; }
 
   .panel {
     display: flex;
