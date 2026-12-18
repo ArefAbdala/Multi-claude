@@ -647,3 +647,8 @@
   .gs-panel { flex: 0 0 150px; color: #d97757; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .gs-text { font-family: 'Cascadia Code', Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .help-table td { padding: 4px 14px 4px 0; font-size: 13px; }
+
+  #panel-menu { position: fixed; z-index: 10000; min-width: 190px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,0.5); display: flex; flex-direction: column; }
+  #panel-menu button { background: none; border: none; color: var(--text); text-align: left; padding: 6px 10px; border-radius: 5px; font-size: 12.5px; cursor: pointer; }
+  #panel-menu button:hover { background: rgba(217,119,87,0.18); }
+  #panel-menu .pm-sep { height: 1px; background: var(--border); margin: 4px 2px; }

@@ -164,6 +164,7 @@ function openHelp() {
     ['Ctrl+Shift+D', 'Remove the active panel'], ['Ctrl+Shift+S', 'Stop Claude in the active panel'],
     ['Ctrl+Shift+R', 'Restart the active panel (fresh conversation)'],
     ['Ctrl+Shift+\u2192 / \u2190', 'Next / previous panel'], ['Ctrl+F', 'Search the active panel'],
+    ['Ctrl+Alt+\u2190\u2192\u2191\u2193', 'Add a session left / right / up / down of the active panel'], ['Right-click panel', 'Panel menu (add session, duplicate, stop...)'],
     ['Ctrl+Shift+G', 'Search every panel'], ['Ctrl+Shift+T', 'Cross-tab relay'],
     ['Ctrl+V', 'Paste text, or an image from the clipboard'],
     ['Drop image file', 'Add an image to the prompt'], ['F1', 'This help'],

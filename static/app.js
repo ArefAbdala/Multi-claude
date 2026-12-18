@@ -180,7 +180,7 @@ function connectWebSocket(panel, retryCount) {
 
 // ── Panel Management ──────────────────────────────────────────────────────────
 
-function createPanel(panelId, projectDir, model, name, flags, sessionId) {
+function createPanel(panelId, projectDir, model, name, flags, sessionId, insertAt) {
   const container = document.getElementById('panels');
   const el = document.createElement('div');
   el.className = 'panel';
@@ -197,9 +197,17 @@ function createPanel(panelId, projectDir, model, name, flags, sessionId) {
       '<button class="hdr-btn q-btn" onclick="openQueue(\'' + panelId + '\'); event.stopPropagation();" title="Prompt queue: line up prompts that are sent one by one when this session is idle">\u2630<span class="q-count"></span></button>' +
       '<button class="hdr-btn" onclick="pasteClipboardImage(\'' + panelId + '\'); event.stopPropagation();" title="Paste the image on your clipboard into this session (or press Ctrl+V, or drop an image file here)">\u{1F5BC}</button>' +
       '<button class="hdr-btn" onclick="syncContext(\'' + panelId + '\'); event.stopPropagation();" title="Sync context from other sessions">\u21C4</button>' +
+      '<button class="hdr-btn" onclick="openPanelMenu(\'' + panelId + '\', event); event.stopPropagation();" title="Add a session next to this one (left / right / up / down). Also: right-click the panel">\u229E</button>' +
       '<button class="hdr-btn" onclick="toggleMaximize(\'' + panelId + '\'); event.stopPropagation();" title="Maximize / restore">&#x26F6;</button>' +
     '</div>' +
     '<div class="panel-body" id="term-' + panelId + '"></div>';
+
+  // Right-click anywhere on the panel: session menu (Shift+right-click keeps the browser menu)
+  el.addEventListener('contextmenu', function(e) {
+    if (e.shiftKey) return;
+    e.preventDefault();
+    openPanelMenu(panelId, e);
+  }, true);
 
   // Click header to focus
   el.querySelector('.panel-header').addEventListener('click', function() {
@@ -257,7 +265,8 @@ function createPanel(panelId, projectDir, model, name, flags, sessionId) {
     dragSrcIdx = -1;
   });
 
-  container.appendChild(el);
+  const refEl = (typeof insertAt === 'number' && insertAt >= 0 && insertAt < panels.length) ? panels[insertAt].element : null;
+  container.insertBefore(el, refEl);
 
   // Terminal
   const term = new Terminal({
@@ -308,7 +317,7 @@ function createPanel(panelId, projectDir, model, name, flags, sessionId) {
     sessionId: sessionId || null,
   };
 
-  panels.push(panel);
+  if (refEl) panels.splice(insertAt, 0, panel); else panels.push(panel);
   connectWebSocket(panel, 0);
   setActivePanel(panelId);
   updateLayout();
@@ -567,7 +576,7 @@ function updateLayout() {
   const container = document.getElementById('panels');
   const parts = sel.split('x');
   const cols = parseInt(parts[0]);
-  const rows = parseInt(parts[1]);
+  const rows = Math.max(parseInt(parts[1]), Math.ceil(panels.length / cols));
   container.style.gridTemplateColumns = 'repeat(' + cols + ', 1fr)';
   container.style.gridTemplateRows = 'repeat(' + rows + ', 1fr)';
   setTimeout(function() {
@@ -576,10 +585,92 @@ function updateLayout() {
   saveLayout();
 }
 
+// ── Add session next to a panel + panel context menu ─────────────────────────
+
+function layoutCols() {
+  return parseInt(document.getElementById('layout-select').value.split('x')[0]) || 1;
+}
+
+// Panels flow row by row, so a neighbour is an index offset: left/right = +-1, up/down = +-cols.
+function addSessionNextTo(panelId, dir) {
+  const idx = panels.findIndex(function(p) { return p.id === panelId; });
+  if (idx < 0) return;
+  const src = panels[idx];
+  if ((dir === 'left' || dir === 'right') && layoutCols() === 1) {
+    document.getElementById('layout-select').value = '2x1';
+    updateLayout();
+  }
+  const cols = layoutCols();
+  let at;
+  if (dir === 'left') at = idx;
+  else if (dir === 'right') at = idx + 1;
+  else if (dir === 'up') at = idx >= cols ? idx - cols : idx;   // top row: push this panel down
+  else at = Math.min(idx + cols, panels.length);
+  promptAddPanel({ projectDir: src.projectDir, model: src.model, flags: src.flags, insertAt: at });
+}
+
+function closePanelMenu() {
+  const m = document.getElementById('panel-menu');
+  if (m) m.remove();
+}
+
+function openPanelMenu(panelId, e) {
+  closePanelMenu();
+  const panel = panels.find(function(p) { return p.id === panelId; });
+  if (!panel) return;
+  setActivePanel(panelId);
+  const items = [
+    ['\u2190 Add session left', function() { addSessionNextTo(panelId, 'left'); }],
+    ['\u2192 Add session right', function() { addSessionNextTo(panelId, 'right'); }],
+    ['\u2191 Add session up', function() { addSessionNextTo(panelId, 'up'); }],
+    ['\u2193 Add session down', function() { addSessionNextTo(panelId, 'down'); }],
+    null,
+    ['Duplicate', duplicateActivePanel],
+    ['Maximize / restore', function() { toggleMaximize(panelId); }],
+    ['Restart', restartActivePanel],
+    ['Stop', stopActivePanel],
+    ['Remove', removeActivePanel],
+  ];
+  const menu = document.createElement('div');
+  menu.id = 'panel-menu';
+  items.forEach(function(it) {
+    if (!it) { const sep = document.createElement('div'); sep.className = 'pm-sep'; menu.appendChild(sep); return; }
+    const b = document.createElement('button');
+    b.textContent = it[0];
+    b.addEventListener('click', function(ev) { ev.stopPropagation(); closePanelMenu(); it[1](); });
+    menu.appendChild(b);
+  });
+  document.body.appendChild(menu);
+  const r = e.currentTarget && e.currentTarget.getBoundingClientRect && e.type === 'click'
+    ? e.currentTarget.getBoundingClientRect() : null;
+  let x = r ? r.left : e.clientX, y = r ? r.bottom : e.clientY;
+  x = Math.min(x, window.innerWidth - menu.offsetWidth - 4);
+  y = Math.min(y, window.innerHeight - menu.offsetHeight - 4);
+  menu.style.left = Math.max(0, x) + 'px';
+  menu.style.top = Math.max(0, y) + 'px';
+  setTimeout(function() {
+    document.addEventListener('mousedown', function off(ev) {
+      if (menu.contains(ev.target)) return;
+      closePanelMenu();
+      document.removeEventListener('mousedown', off, true);
+    }, true);
+  }, 0);
+}
+
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape') closePanelMenu();
+  if (currentView !== 'terminals' || !e.ctrlKey || !e.altKey || e.shiftKey || !activePanelId) return;
+  const dirs = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+  if (dirs[e.key]) { e.preventDefault(); addSessionNextTo(activePanelId, dirs[e.key]); }
+});
+
 // ── Modal ─────────────────────────────────────────────────────────────────────
+
+var _pendingInsertAt = null;
 
 function promptAddPanel(defaults) {
   if (!defaults) defaults = {};
+  _pendingInsertAt = (typeof defaults.insertAt === 'number') ? defaults.insertAt : null;
   // Fetch server CWD and model list in parallel
   Promise.all([
     fetch('/api/cwd').then(function(r) { return r.json(); }).catch(function() { return { cwd: '' }; }),
@@ -658,8 +749,9 @@ function submitAddPanel() {
   const flagsStr = (document.getElementById('flags-input').value || '').trim();
   const flags = flagsStr ? flagsStr.split(/\s+/).filter(Boolean) : [];
   if (!path) { document.getElementById('dir-input').focus(); return; }
+  const insertAt = _pendingInsertAt;
   closeModal();
-  createPanel(genId(), path, model, name || null, flags);
+  createPanel(genId(), path, model, name || null, flags, undefined, insertAt);
 }
 
 function closeModal() {
