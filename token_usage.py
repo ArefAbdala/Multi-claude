@@ -20,6 +20,13 @@ subagents included.
 The daily total is every Claude Code log entry on this PC with a timestamp in
 the local day, so it also counts automation runs and Claude Code used outside
 Multi-Claude.
+
+To stay light in an app that runs for days, the tracker lists the whole projects
+folder only every ``rescan_seconds`` (30 s by default); between listings it re-reads
+just the logs written today and the panels' own logs. A brand-new log that no panel
+owns (an automation run, Claude Code used elsewhere) joins the daily total at the
+next listing. Logs that no longer count toward today or any panel are dropped from
+memory, and are read again from the start if they are needed later.
 """
 
 from __future__ import annotations
@@ -197,13 +204,18 @@ class _LogFile:
 class TokenTracker:
     """Reads Claude Code logs and sums tokens per message, per session and per day."""
 
-    def __init__(self, root: Path | None = None, cache_seconds: float = 2.0):
+    def __init__(self, root: Path | None = None, cache_seconds: float = 2.0,
+                 rescan_seconds: float = 30.0):
         self.root = root
         self.cache_seconds = cache_seconds
+        self.rescan_seconds = rescan_seconds
         self._files: dict[Path, _LogFile] = {}
         self._session_paths: dict[str, Path] = {}
         self._lock = threading.Lock()
         self._cached: tuple[float, tuple, dict] | None = None
+        # Last full listing of the projects folder: (when, root, logs written since
+        # that day's midnight). Between listings only these logs are re-read.
+        self._listing: tuple[float, Path, list[Path]] | None = None
 
     def _root(self) -> Path:
         return self.root if self.root is not None else projects_dir()
@@ -241,33 +253,57 @@ class TokenTracker:
                 self._cached = (mono, key, result)
             return result
 
+    def _candidates(self, root: Path) -> list[Path]:
+        """Logs that may hold entries from today.
+
+        The whole folder is listed only every ``rescan_seconds``; in between, the
+        logs that were already written today are enough.
+        """
+        mono = time.monotonic()
+        lst = self._listing
+        if lst is None or lst[1] != root or mono - lst[0] >= self.rescan_seconds:
+            paths = list(root.rglob("*.jsonl")) if root.is_dir() else []
+            self._listing = (mono, root, paths)
+            return paths
+        return lst[2]
+
     def _compute(self, panel_sessions: dict, now: datetime | None) -> dict:
         root = self._root()
         local_now = (now or datetime.now(timezone.utc)).astimezone()
         today = local_now.date()
         midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
+        panel_paths = {sid: self._session_files(root, sid) if sid and root.is_dir() else []
+                       for sid in set(panel_sessions.values())}
+        candidates = dict.fromkeys(self._candidates(root))
+        for paths in panel_paths.values():
+            candidates.update(dict.fromkeys(paths))  # a panel's new log counts today at once
+
         today_total = empty_totals()
         seen: set[str] = set()
-        if root.is_dir():
-            for path in root.rglob("*.jsonl"):
-                try:
-                    if path.stat().st_mtime < midnight:
-                        continue  # untouched since before today: nothing from today in it
-                except OSError:
+        written_today: list[Path] = []
+        for path in candidates:
+            try:
+                if path.stat().st_mtime < midnight:
+                    continue  # untouched since before today: nothing from today in it
+            except OSError:
+                continue
+            written_today.append(path)
+            for k, rec in self._file(path).records.items():
+                if k in seen or rec["ts"] is None or rec["ts"].astimezone().date() != today:
                     continue
-                for k, rec in self._file(path).records.items():
-                    if k in seen or rec["ts"] is None or rec["ts"].astimezone().date() != today:
-                        continue
-                    seen.add(k)
-                    _add(today_total, rec)
+                seen.add(k)
+                _add(today_total, rec)
+        if self._listing is not None:
+            # Keep only today's logs for the quick passes until the next full listing
+            self._listing = (self._listing[0], root, written_today)
 
         panels = {}
         for pid, sid in panel_sessions.items():
             session, last = empty_totals(), empty_totals()
             found = False
             if sid and root.is_dir():
-                files = [self._file(p) for p in self._session_files(root, sid)]
+                files = [self._file(p) for p in panel_paths[sid]]
                 found = bool(files)
                 last_prompt = files[0].last_prompt if files else None
                 seen_s: set[str] = set()
@@ -280,5 +316,12 @@ class TokenTracker:
                         if last_prompt and rec["ts"] and rec["ts"] >= last_prompt:
                             _add(last, rec)
             panels[pid] = {"session_id": sid, "found": found, "session": session, "last": last}
+
+        # Forget logs that no longer count toward today or any open panel, so memory
+        # doesn't grow with every log the app has ever read.
+        keep = set(written_today).union(*panel_paths.values())
+        self._files = {p: lf for p, lf in self._files.items() if p in keep}
+        self._session_paths = {sid: p for sid, p in self._session_paths.items()
+                               if sid in panel_paths}
 
         return {"date": today.isoformat(), "today": today_total, "panels": panels}

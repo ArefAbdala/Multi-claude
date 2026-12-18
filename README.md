@@ -6,9 +6,10 @@ backend). It also runs **automations**: saved Claude tasks that run on demand or
 schedule.
 
 A token bar under the header shows the tokens for the active panel's last message, its
-session so far, and today's total for all Claude Code use on the PC. Only the app's own
-localhost page can open a terminal or call the API, so other websites open in your
-browser can't reach it.
+session so far, and today's total for all Claude Code use on the PC. A new log that no
+panel owns, like an automation run, joins today's total within about 30 seconds. Only
+the app's own localhost page can open a terminal or call the API, so other websites open
+in your browser can't reach it.
 
 It runs on **Windows**: the terminal backend uses `pywinpty`.
 
