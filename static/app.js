@@ -127,7 +127,7 @@ function connectWebSocket(panel, retryCount) {
       cols: panel.term.cols,
       rows: panel.term.rows,
     }));
-    updatePanelStatus(panel, 'live', 'connected');
+    updatePanelStatus(panel, 'ready', 'connected');
   };
 
   ws.onmessage = function(event) {

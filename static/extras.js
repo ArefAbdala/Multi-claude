@@ -17,6 +17,18 @@ function noteOutput(panel) {
   if (now - (panel._lastInput || 0) < ECHO_MS) return;
   if (!panel._busy) { panel._busy = true; panel._busySince = now; }
   panel._lastOut = now;
+  refreshWorkingBadge(panel, now);
+}
+
+// Header badge: green "ready" when Claude is idle, amber "working" while it is producing output
+var WORKING_QUIET_MS = 3000;
+function refreshWorkingBadge(panel, now) {
+  var el = panel.element.querySelector('.status');
+  if (!el || !(el.classList.contains('connected') || el.classList.contains('working'))) return;
+  var working = !!panel._lastOut && now - panel._lastOut < WORKING_QUIET_MS;
+  if (working === el.classList.contains('working')) return;
+  el.className = 'status ' + (working ? 'working' : 'connected');
+  el.textContent = working ? 'working' : 'ready';
 }
 
 function userIsLooking(panel) {
@@ -51,6 +63,7 @@ function updateAttentionTitle() {
 setInterval(function() {
   var now = Date.now();
   panels.forEach(function(p) {
+    refreshWorkingBadge(p, now);
     if (!p._busy || now - p._lastOut < QUIET_MS) return;
     p._busy = false;
     if (p._lastOut - p._busySince >= MIN_WORK_MS && !userIsLooking(p)) markAttention(p);
