@@ -21,6 +21,11 @@ if errorlevel 1 (
     exit /b 1
 )
 
+:: Pull latest from GitHub
+echo Pulling latest from GitHub...
+git -C "%~dp0" pull
+echo.
+
 :: Install dependencies if missing
 echo Checking dependencies...
 python -c "import fastapi" >nul 2>&1 || pip install fastapi

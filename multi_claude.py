@@ -322,9 +322,20 @@ async def inject_text(panel_id: str, request: Request):
 
 @app.post("/restart")
 async def restart_server():
-    """Restart the entire application process."""
+    """Pull from git then restart the entire application process."""
     async def _do_restart():
         await asyncio.sleep(0.5)
+        repo_dir = str(Path(__file__).parent)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "git", "-C", repo_dir, "pull",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await asyncio.wait_for(proc.wait(), timeout=30)
+        except Exception:
+            pass
+        _git_sync_cache["ts"] = 0  # invalidate cache after pull
         argv = sys.argv[:]
         if "--no-browser" not in argv:
             argv.append("--no-browser")
@@ -339,6 +350,50 @@ async def restart_server():
 
     asyncio.ensure_future(_do_restart())
     return {"status": "restarting"}
+
+
+_git_sync_cache: dict = {"ts": 0.0, "data": None}
+_GIT_SYNC_TTL = 120  # seconds
+
+
+@app.get("/git-status")
+async def git_sync_status(force: bool = False):
+    """Return how many commits local is ahead/behind the remote tracking branch."""
+    now = time.time()
+    if not force and now - _git_sync_cache["ts"] < _GIT_SYNC_TTL and _git_sync_cache["data"]:
+        return _git_sync_cache["data"]
+
+    repo_dir = str(Path(__file__).parent)
+
+    async def _run(*cmd):
+        p = await asyncio.create_subprocess_exec(
+            *cmd, cwd=repo_dir,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await asyncio.wait_for(p.communicate(), timeout=15)
+        return out.decode().strip(), err.decode().strip(), p.returncode
+
+    try:
+        fetch_proc = await asyncio.create_subprocess_exec(
+            "git", "-C", repo_dir, "fetch", "--quiet",
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await asyncio.wait_for(fetch_proc.wait(), timeout=15)
+
+        behind_out, _, _ = await _run("git", "-C", repo_dir, "rev-list", "HEAD..@{u}", "--count")
+        ahead_out, _, _ = await _run("git", "-C", repo_dir, "rev-list", "@{u}..HEAD", "--count")
+
+        behind = int(behind_out) if behind_out.isdigit() else 0
+        ahead = int(ahead_out) if ahead_out.isdigit() else 0
+        result = {"behind": behind, "ahead": ahead, "synced": behind == 0 and ahead == 0, "error": None}
+    except Exception as exc:
+        result = {"behind": 0, "ahead": 0, "synced": None, "error": str(exc)}
+
+    _git_sync_cache["ts"] = time.time()
+    _git_sync_cache["data"] = result
+    return result
 
 
 @app.websocket("/ws/terminal/{panel_id}")
@@ -637,6 +692,24 @@ HTML_PAGE = r"""<!DOCTYPE html>
   #header button.primary:hover { background: linear-gradient(180deg, #eb946f, #e08664); border-color: transparent; }
   #header button.danger:hover { background: rgba(248,113,113,0.14); border-color: rgba(248,113,113,0.4); color: #fca5a5; }
   #header label { color: var(--text-dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; margin-right: 2px; }
+  #git-sync {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 0 9px; height: 28px;
+    border-radius: 999px; border: 1px solid transparent;
+    font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+    cursor: pointer; white-space: nowrap; transition: filter .15s;
+    text-decoration: none;
+  }
+  #git-sync::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+  #git-sync:hover { filter: brightness(1.25); }
+  #git-sync.synced  { background: rgba(74,222,128,0.1);  border-color: rgba(74,222,128,0.25);  color: var(--ok); }
+  #git-sync.synced::before { box-shadow: 0 0 6px var(--ok); }
+  #git-sync.behind  { background: rgba(251,191,36,0.12); border-color: rgba(251,191,36,0.3);   color: var(--warn); }
+  #git-sync.ahead   { background: rgba(96,165,250,0.1);  border-color: rgba(96,165,250,0.25);  color: #60a5fa; }
+  #git-sync.diverged{ background: rgba(248,113,113,0.1); border-color: rgba(248,113,113,0.25); color: var(--err); }
+  #git-sync.checking{ background: var(--surface2); border-color: var(--border); color: var(--text-dim); }
+  #git-sync.checking::before { animation: pulse 1.2s ease-in-out infinite; }
+
   #broadcast-btn.active, #crosstab-btn.active {
     background: var(--accent-soft) !important;
     border-color: var(--accent) !important;
@@ -1200,7 +1273,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <button onclick="deleteNamedLayout()" title="Delete the currently selected saved layout">Del</button>
     <span class="sep"></span>
     <button class="danger" onclick="resetLayout()" title="Remove all panels and reset to the default empty state">Reset All</button>
-    <button onclick="restartApp()" title="Restart the Python server process (all sessions will restart)">Restart App</button>
+    <span id="git-sync" class="checking" onclick="refreshGitSync()" title="GitHub sync status — click to refresh">checking…</span>
+    <button onclick="restartApp()" title="Pull latest from GitHub and restart all sessions">Restart App</button>
   </div>
 </div>
 
@@ -2126,21 +2200,67 @@ function deleteNamedLayout() {
 // ── Restart App ───────────────────────────────────────────────────────────────
 
 function restartApp() {
-  if (!confirm('Restart the server? All running sessions will be terminated.')) return;
+  if (!confirm('Restart the server? This will pull the latest code from GitHub and restart all sessions.')) return;
   fetch('/restart', { method: 'POST' }).then(function() {
     document.body.innerHTML =
       '<div style="display:flex;align-items:center;justify-content:center;height:100vh;' +
-      'color:#e94560;font-size:18px;">Restarting server\u2026 please wait.</div>';
+      'color:#e94560;font-size:18px;">Pulling & restarting server\u2026 please wait.</div>';
     let attempts = 0;
     const poll = setInterval(function() {
       attempts++;
       fetch('/').then(function(r) {
         if (r.ok) { clearInterval(poll); location.reload(); }
       }).catch(function() {});
-      if (attempts > 30) { clearInterval(poll); location.reload(); }
+      if (attempts > 60) { clearInterval(poll); location.reload(); }
     }, 1000);
   }).catch(function() { alert('Failed to contact server.'); });
 }
+
+// \u2500\u2500 Git Sync Indicator \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+
+function _applyGitSync(d) {
+  var el = document.getElementById('git-sync');
+  if (!el) return;
+  if (d.error) {
+    el.className = 'checking';
+    el.textContent = 'no remote';
+    el.title = d.error + '\nClick to refresh.';
+    return;
+  }
+  var behind = d.behind || 0, ahead = d.ahead || 0;
+  if (behind > 0 && ahead > 0) {
+    el.className = 'diverged';
+    el.textContent = '\u2191' + ahead + ' \u2193' + behind;
+    el.title = ahead + ' commit(s) ahead, ' + behind + ' commit(s) behind remote.\nClick to refresh.';
+  } else if (behind > 0) {
+    el.className = 'behind';
+    el.textContent = behind + ' behind';
+    el.title = behind + ' update(s) available \u2014 Restart App to pull.\nClick to refresh.';
+  } else if (ahead > 0) {
+    el.className = 'ahead';
+    el.textContent = ahead + ' ahead';
+    el.title = ahead + ' local commit(s) not yet pushed.\nClick to refresh.';
+  } else {
+    el.className = 'synced';
+    el.textContent = 'synced';
+    el.title = 'Up to date with remote.\nClick to refresh.';
+  }
+}
+
+function refreshGitSync() {
+  var el = document.getElementById('git-sync');
+  if (!el) return;
+  el.className = 'checking';
+  el.textContent = 'checking\u2026';
+  fetch('/git-status?force=true').then(function(r) { return r.json(); }).then(_applyGitSync)
+    .catch(function() {
+      el.className = 'checking'; el.textContent = 'unknown';
+      el.title = 'Could not reach server. Click to retry.';
+    });
+}
+
+refreshGitSync();
+setInterval(refreshGitSync, 120000);
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 
