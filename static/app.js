@@ -1143,7 +1143,7 @@ function _applyGitSync(d) {
   if (!el) return;
   if (d.error) {
     el.className = 'checking';
-    el.textContent = 'no remote';
+    el.textContent = /upstream/i.test(d.error) ? 'no upstream' : 'git error';
     el.title = d.error + '\nClick to refresh.';
     return;
   }

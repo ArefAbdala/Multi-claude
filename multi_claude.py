@@ -496,6 +496,7 @@ def _warn_git_identity() -> None:
 
 
 _git_sync_cache: dict = {"ts": 0.0, "data": None}
+GIT_REPO_DIR = Path(__file__).parent
 _GIT_SYNC_TTL = 120  # seconds
 
 
@@ -506,7 +507,7 @@ async def git_sync_status(force: bool = False):
     if not force and now - _git_sync_cache["ts"] < _GIT_SYNC_TTL and _git_sync_cache["data"]:
         return _git_sync_cache["data"]
 
-    repo_dir = str(Path(__file__).parent)
+    repo_dir = str(GIT_REPO_DIR)
 
     async def _run(*cmd):
         p = await asyncio.create_subprocess_exec(
@@ -515,24 +516,30 @@ async def git_sync_status(force: bool = False):
             stderr=asyncio.subprocess.PIPE,
         )
         out, err = await asyncio.wait_for(p.communicate(), timeout=15)
-        return out.decode().strip(), err.decode().strip(), p.returncode
+        return out.decode(errors="replace").strip(), err.decode(errors="replace").strip(), p.returncode
+
+    def _fail(msg):
+        return {"behind": 0, "ahead": 0, "synced": None, "error": msg}
 
     try:
-        fetch_proc = await asyncio.create_subprocess_exec(
-            "git", "-C", repo_dir, "fetch", "--quiet",
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await asyncio.wait_for(fetch_proc.wait(), timeout=15)
-
-        behind_out, _, _ = await _run("git", "-C", repo_dir, "rev-list", "HEAD..@{u}", "--count")
-        ahead_out, _, _ = await _run("git", "-C", repo_dir, "rev-list", "@{u}..HEAD", "--count")
-
-        behind = int(behind_out) if behind_out.isdigit() else 0
-        ahead = int(ahead_out) if ahead_out.isdigit() else 0
-        result = {"behind": behind, "ahead": ahead, "synced": behind == 0 and ahead == 0, "error": None}
+        # No upstream branch means there is nothing to compare with: never report "synced"
+        _, _, rc = await _run("git", "-C", repo_dir, "rev-parse", "--abbrev-ref", "@{u}")
+        if rc != 0:
+            result = _fail("No upstream branch is set for this branch (git branch -u origin/<branch>).")
+        else:
+            _, ferr, frc = await _run("git", "-C", repo_dir, "fetch", "--quiet")
+            if frc != 0:
+                result = _fail("git fetch failed: " + (ferr or "unknown error"))
+            else:
+                behind_out, berr, brc = await _run("git", "-C", repo_dir, "rev-list", "HEAD..@{u}", "--count")
+                ahead_out, aerr, arc = await _run("git", "-C", repo_dir, "rev-list", "@{u}..HEAD", "--count")
+                if brc != 0 or arc != 0 or not behind_out.isdigit() or not ahead_out.isdigit():
+                    result = _fail("Could not compare with the remote: " + (berr or aerr or "unexpected git output"))
+                else:
+                    behind, ahead = int(behind_out), int(ahead_out)
+                    result = {"behind": behind, "ahead": ahead, "synced": behind == 0 and ahead == 0, "error": None}
     except Exception as exc:
-        result = {"behind": 0, "ahead": 0, "synced": None, "error": str(exc)}
+        result = _fail(str(exc) or type(exc).__name__)
 
     _git_sync_cache["ts"] = time.time()
     _git_sync_cache["data"] = result
