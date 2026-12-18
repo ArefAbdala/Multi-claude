@@ -367,6 +367,33 @@ async def inject_text(panel_id: str, request: Request):
     return {"ok": True}
 
 
+_trust_lock = threading.Lock()
+
+
+def trust_folder(folder: str) -> None:
+    """Mark a folder as trusted in ~/.claude.json so Claude skips the trust prompt."""
+    cfg_path = Path.home() / ".claude.json"
+    try:
+        with _trust_lock:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
+            projects = cfg.setdefault("projects", {})
+            # Claude keys projects by path with forward slashes on Windows
+            key = folder.replace("\\", "/")
+            entry = projects.get(key)
+            if entry is None:
+                entry = projects.get(folder)
+            if entry is None:
+                entry = projects[key] = {}
+            if entry.get("hasTrustDialogAccepted") is True:
+                return
+            entry["hasTrustDialogAccepted"] = True
+            tmp = cfg_path.with_name(cfg_path.name + ".mc-tmp")
+            tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            os.replace(tmp, cfg_path)
+    except Exception as e:  # never block a session over this
+        log.warning("could not pre-trust %s: %s", folder, e)
+
+
 PASTE_DIR = Path(os.environ.get("TEMP") or "/tmp") / "multi-claude-pastes"
 PASTE_MAX_BYTES = 25 * 1024 * 1024
 _IMAGE_EXTS = {
@@ -579,6 +606,8 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
     # Teach the session how to create automations ("do this in automation")
     if "--append-system-prompt-file" not in extra_flags and "--append-system-prompt" not in extra_flags:
         cmd += automation_engine.panel_spawn_flags()
+
+    await asyncio.to_thread(trust_folder, resolved_dir)
 
     try:
         pty = PtyProcess.spawn(
