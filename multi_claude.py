@@ -453,15 +453,18 @@ async def restart_server():
         repo_dir = str(Path(__file__).parent)
         try:
             proc = await asyncio.create_subprocess_exec(
-                "git", "-C", repo_dir, "pull",
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
+                "git", "-C", repo_dir, "pull", "--ff-only",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
             )
-            await asyncio.wait_for(proc.wait(), timeout=30)
-        except Exception:
-            pass
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
+            if proc.returncode != 0:  # restart anyway, but say why the pull did not happen
+                log.warning("git pull before restart failed: %s", out.decode(errors="replace").strip())
+        except Exception as exc:
+            log.warning("git pull before restart failed: %s", exc)
         _git_sync_cache["ts"] = 0  # invalidate cache after pull
         argv = sys.argv[:]
+        argv[0] = str(Path(__file__).resolve())  # absolute: a relative path breaks if the cwd changed
         if "--no-browser" not in argv:
             argv.append("--no-browser")
         with _state_lock:

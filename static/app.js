@@ -1111,19 +1111,29 @@ function deleteNamedLayout() {
 
 function restartApp() {
   if (!confirm('Restart the server? This will pull the latest code from GitHub and restart all sessions.')) return;
-  fetch('/restart', { method: 'POST' }).then(function() {
-    document.body.innerHTML =
-      '<div style="display:flex;align-items:center;justify-content:center;height:100vh;' +
-      'color:#e94560;font-size:18px;">Pulling & restarting server\u2026 please wait.</div>';
-    let attempts = 0;
-    const poll = setInterval(function() {
-      attempts++;
-      fetch('/').then(function(r) {
-        if (r.ok) { clearInterval(poll); location.reload(); }
-      }).catch(function() {});
-      if (attempts > 60) { clearInterval(poll); location.reload(); }
-    }, 1000);
-  }).catch(function() { alert('Failed to contact server.'); });
+  // Uptime before the restart: the new server is the one whose uptime is smaller. Without this the
+  // page reloads as soon as the OLD server answers (it keeps running during git pull) and then dies.
+  fetch('/health').then(function(r) { return r.json(); }).catch(function() { return {}; }).then(function(h) {
+    const upBefore = typeof h.uptime === 'number' ? h.uptime : Infinity;
+    return fetch('/restart', { method: 'POST' }).then(function(r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      document.body.innerHTML =
+        '<div style="display:flex;align-items:center;justify-content:center;height:100vh;' +
+        'color:#e94560;font-size:18px;">Pulling & restarting server\u2026 please wait.</div>';
+      let attempts = 0;
+      const poll = setInterval(function() {
+        attempts++;
+        fetch('/health').then(function(r) { return r.json(); }).then(function(d) {
+          if (typeof d.uptime === 'number' && d.uptime < upBefore) { clearInterval(poll); location.reload(); }
+        }).catch(function() {});
+        if (attempts > 60) {
+          clearInterval(poll);
+          document.body.innerHTML = '<div style="padding:40px;color:#e94560;font-size:16px;">The server did not come back within 60 s. ' +
+            'Start it again with <code>python multi_claude.py</code>, then <a href="/" style="color:#fff">reload</a>.</div>';
+        }
+      }, 1000);
+    });
+  }).catch(function(e) { alert('Restart failed: ' + e.message); });
 }
 
 // \u2500\u2500 Git Sync Indicator \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
