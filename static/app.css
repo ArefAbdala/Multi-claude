@@ -625,3 +625,25 @@
   .auto-events div { padding: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .auto-events b { color: var(--accent-2); font-weight: 600; }
   @media (max-width: 860px) { .auto-main { grid-template-columns: 1fr; } }
+
+  /* Image paste confirmation, panel "ready" pulse, search-all and help dialogs */
+  .paste-chip {
+    position: absolute; right: 10px; bottom: 10px; z-index: 5; display: flex; align-items: center;
+    gap: 8px; padding: 6px 10px 6px 6px; background: var(--panel, #1b1b21); color: var(--text, #e6e6ec);
+    border: 1px solid var(--border, #33333c); border-radius: 8px; font-size: 12px;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.45); pointer-events: none; animation: chip-in 0.2s ease-out;
+  }
+  .paste-chip img { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; }
+  @keyframes chip-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .panel { position: relative; }
+  .panel.attention { animation: attention-pulse 1.6s ease-in-out infinite; }
+  @keyframes attention-pulse {
+    0%, 100% { box-shadow: 0 0 0 1px rgba(74,222,128,0.2); }
+    50% { box-shadow: 0 0 0 2px rgba(74,222,128,0.85), 0 0 18px rgba(74,222,128,0.3); }
+  }
+  .gs-list { max-height: 50vh; overflow: auto; margin: 10px 0; }
+  .gs-row { display: flex; gap: 10px; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+  .gs-row:hover { background: rgba(217,119,87,0.15); }
+  .gs-panel { flex: 0 0 150px; color: #d97757; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gs-text { font-family: 'Cascadia Code', Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .help-table td { padding: 4px 14px 4px 0; font-size: 13px; }

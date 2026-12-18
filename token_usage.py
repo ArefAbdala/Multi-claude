@@ -19,7 +19,12 @@ subagents included.
 
 The daily total is every Claude Code log entry on this PC with a timestamp in
 the local day, so it also counts automation runs and Claude Code used outside
-Multi-Claude.
+Multi-Claude (other terminals, the VS Code/JetBrains extensions, the desktop app).
+It reads every log folder it can find (see ``log_roots``): the main one, other
+Claude config dirs, Claude Desktop's agent-mode sessions, and any folders you add
+with ``MULTI_CLAUDE_EXTRA_LOG_DIRS`` or ``token_sources.json``. A reply that shows
+up in two folders is counted once. Tools that do not write Claude Code logs
+(claude.ai chats, other vendors) leave nothing on disk to read.
 
 To stay light in an app that runs for days, the tracker lists the whole projects
 folder only every ``rescan_seconds`` (30 s by default); between listings it re-reads
@@ -49,6 +54,75 @@ def projects_dir() -> Path:
     """Where Claude Code keeps its session logs."""
     base = os.environ.get("CLAUDE_CONFIG_DIR")
     return (Path(base).expanduser() if base else Path.home() / ".claude") / "projects"
+
+
+SOURCES_FILE = Path(__file__).resolve().parent / "token_sources.json"
+
+
+def _desktop_agent_roots(max_depth: int = 6) -> list[Path]:
+    """``.claude/projects`` folders under Claude Desktop's agent-mode session storage."""
+    base = os.environ.get("APPDATA")
+    if not base:
+        return []
+    start = Path(base) / "Claude" / "local-agent-mode-sessions"
+    found: list[Path] = []
+    if not start.is_dir():
+        return found
+    for dirpath, dirnames, _ in os.walk(start):
+        depth = len(Path(dirpath).relative_to(start).parts)
+        if Path(dirpath).name == "projects" and Path(dirpath).parent.name == ".claude":
+            found.append(Path(dirpath))
+            dirnames[:] = []
+        elif depth >= max_depth:
+            dirnames[:] = []
+    return found
+
+
+def log_roots() -> list[Path]:
+    """Every folder of Claude Code session logs to count toward today's total."""
+    candidates = [projects_dir(), Path.home() / ".claude" / "projects",
+                  Path.home() / ".config" / "claude" / "projects"]
+    candidates += _desktop_agent_roots()
+    for raw in os.environ.get("MULTI_CLAUDE_EXTRA_LOG_DIRS", "").split(os.pathsep):
+        if raw.strip():
+            candidates.append(Path(raw.strip()).expanduser())
+    try:
+        extra = json.loads(SOURCES_FILE.read_text(encoding="utf-8")).get("dirs", [])
+        candidates += [Path(str(d)).expanduser() for d in extra if d]
+    except (OSError, ValueError, AttributeError):
+        pass
+    roots: list[Path] = []
+    for c in candidates:
+        try:
+            if c.is_dir() and c.resolve() not in [r.resolve() for r in roots]:
+                roots.append(c)
+        except OSError:
+            continue
+    return roots
+
+
+def find_session_log(session_id: str, roots: list[Path] | None = None) -> Path | None:
+    """The log file of a Claude Code session, if it exists (used to resume it)."""
+    if not _UUID_RE.match(session_id or ""):
+        return None
+    for root in roots if roots is not None else log_roots():
+        found = sorted(root.glob(f"*/{session_id}.jsonl"))
+        if found:
+            return found[0]
+    return None
+
+
+def resume_flags(session_id: str | None) -> tuple[list[str], str | None]:
+    """Flags to continue a panel's earlier conversation after a restart.
+
+    Resumes when the session's log exists; otherwise starts a fresh session that
+    reuses the same id, so the panel keeps one id either way.
+    """
+    if not session_id or not _UUID_RE.match(session_id):
+        return [], None
+    if find_session_log(session_id):
+        return ["--resume", session_id], session_id
+    return ["--session-id", session_id], session_id
 
 
 def _flag_value(flags: list[str], names: tuple[str, ...]) -> tuple[bool, str | None]:
@@ -142,6 +216,17 @@ def _add(total: dict, counts: dict) -> None:
     total["messages"] += 1  # API calls
 
 
+def _source_label(path: Path, roots: list[Path]) -> str:
+    """Which log folder a file belongs to (the folder's own path as text)."""
+    for r in roots:
+        try:
+            path.relative_to(r)
+            return str(r)
+        except ValueError:
+            continue
+    return str(path.parent)
+
+
 class _LogFile:
     """Incrementally parsed log file: only new bytes are read on each refresh."""
 
@@ -205,8 +290,9 @@ class TokenTracker:
     """Reads Claude Code logs and sums tokens per message, per session and per day."""
 
     def __init__(self, root: Path | None = None, cache_seconds: float = 2.0,
-                 rescan_seconds: float = 30.0):
-        self.root = root
+                 rescan_seconds: float = 30.0, roots: list[Path] | None = None):
+        self.root = root          # a single fixed folder (tests); None = auto-detect
+        self.roots = roots        # explicit list of folders; None = auto-detect
         self.cache_seconds = cache_seconds
         self.rescan_seconds = rescan_seconds
         self._files: dict[Path, _LogFile] = {}
@@ -215,10 +301,19 @@ class TokenTracker:
         self._cached: tuple[float, tuple, dict] | None = None
         # Last full listing of the projects folder: (when, root, logs written since
         # that day's midnight). Between listings only these logs are re-read.
-        self._listing: tuple[float, Path, list[Path]] | None = None
+        self._listing: tuple[float, tuple, list[Path]] | None = None
+        self._roots_checked: tuple[float, list[Path]] | None = None
 
-    def _root(self) -> Path:
-        return self.root if self.root is not None else projects_dir()
+    def _roots(self) -> list[Path]:
+        if self.roots is not None:
+            return list(self.roots)
+        if self.root is not None:
+            return [self.root]
+        # Re-detect now and then (a new Desktop session folder can appear any time)
+        mono = time.monotonic()
+        if self._roots_checked is None or mono - self._roots_checked[0] >= self.rescan_seconds:
+            self._roots_checked = (mono, log_roots() or [projects_dir()])
+        return self._roots_checked[1]
 
     def _file(self, path: Path) -> _LogFile:
         lf = self._files.get(path)
@@ -227,14 +322,20 @@ class TokenTracker:
         lf.refresh()
         return lf
 
-    def _session_files(self, root: Path, sid: str) -> list[Path]:
+    def _session_files(self, roots: list[Path], sid: str) -> list[Path]:
         """The session's own log plus any subagent logs kept beside it."""
         main = self._session_paths.get(sid)
         if main is None or not main.exists():
-            found = sorted(root.glob(f"*/{sid}.jsonl"))
-            if not found:
+            found = find_session_log(sid, roots) if _UUID_RE.match(sid or "") else None
+            if found is None:  # tolerate non-UUID ids (e.g. a custom --session-id)
+                for r in roots:
+                    hits = sorted(r.glob(f"*/{sid}.jsonl"))
+                    if hits:
+                        found = hits[0]
+                        break
+            if found is None:
                 return []
-            main = self._session_paths[sid] = found[0]
+            main = self._session_paths[sid] = found
         return [main] + sorted(main.with_suffix("").glob("**/*.jsonl"))
 
     def snapshot(self, panel_sessions: dict[str, str | None], now: datetime | None = None) -> dict:
@@ -253,7 +354,7 @@ class TokenTracker:
                 self._cached = (mono, key, result)
             return result
 
-    def _candidates(self, root: Path) -> list[Path]:
+    def _candidates(self, roots: list[Path]) -> list[Path]:
         """Logs that may hold entries from today.
 
         The whole folder is listed only every ``rescan_seconds``; in between, the
@@ -261,25 +362,27 @@ class TokenTracker:
         """
         mono = time.monotonic()
         lst = self._listing
-        if lst is None or lst[1] != root or mono - lst[0] >= self.rescan_seconds:
-            paths = list(root.rglob("*.jsonl")) if root.is_dir() else []
-            self._listing = (mono, root, paths)
+        key = tuple(roots)
+        if lst is None or lst[1] != key or mono - lst[0] >= self.rescan_seconds:
+            paths = [p for r in roots if r.is_dir() for p in r.rglob("*.jsonl")]
+            self._listing = (mono, key, paths)
             return paths
         return lst[2]
 
     def _compute(self, panel_sessions: dict, now: datetime | None) -> dict:
-        root = self._root()
+        roots = self._roots()
         local_now = (now or datetime.now(timezone.utc)).astimezone()
         today = local_now.date()
         midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
-        panel_paths = {sid: self._session_files(root, sid) if sid and root.is_dir() else []
+        panel_paths = {sid: self._session_files(roots, sid) if sid else []
                        for sid in set(panel_sessions.values())}
-        candidates = dict.fromkeys(self._candidates(root))
+        candidates = dict.fromkeys(self._candidates(roots))
         for paths in panel_paths.values():
             candidates.update(dict.fromkeys(paths))  # a panel's new log counts today at once
 
         today_total = empty_totals()
+        by_source: dict[str, dict] = {}
         seen: set[str] = set()
         written_today: list[Path] = []
         for path in candidates:
@@ -289,20 +392,22 @@ class TokenTracker:
             except OSError:
                 continue
             written_today.append(path)
+            label = _source_label(path, roots)
             for k, rec in self._file(path).records.items():
                 if k in seen or rec["ts"] is None or rec["ts"].astimezone().date() != today:
                     continue
                 seen.add(k)
                 _add(today_total, rec)
+                _add(by_source.setdefault(label, empty_totals()), rec)
         if self._listing is not None:
             # Keep only today's logs for the quick passes until the next full listing
-            self._listing = (self._listing[0], root, written_today)
+            self._listing = (self._listing[0], tuple(roots), written_today)
 
         panels = {}
         for pid, sid in panel_sessions.items():
             session, last = empty_totals(), empty_totals()
             found = False
-            if sid and root.is_dir():
+            if sid:
                 files = [self._file(p) for p in panel_paths[sid]]
                 found = bool(files)
                 last_prompt = files[0].last_prompt if files else None
@@ -324,4 +429,6 @@ class TokenTracker:
         self._session_paths = {sid: p for sid, p in self._session_paths.items()
                                if sid in panel_paths}
 
-        return {"date": today.isoformat(), "today": today_total, "panels": panels}
+        return {"date": today.isoformat(), "today": today_total, "panels": panels,
+                "sources": [{"path": str(r), "tokens": by_source.get(str(r), {}).get("tokens", 0)}
+                            for r in roots]}

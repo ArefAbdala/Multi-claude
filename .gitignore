@@ -9,3 +9,6 @@ automations/*/runs/
 automations/*/.state.json
 automations/_builder/
 automations/.generated/
+
+# Extra Claude log folders to count in the token bar's Today total (see token_usage.py)
+token_sources.json

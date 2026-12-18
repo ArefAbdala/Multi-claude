@@ -1,3 +1,14 @@
+// Calls that write into a terminal or to disk carry this run's secret (see API_TOKEN in multi_claude.py).
+const MC_TOKEN = (document.querySelector('meta[name="mc-token"]') || {}).content || '';
+const _nativeFetch = window.fetch.bind(window);
+window.fetch = function(url, opts) {
+  opts = opts || {};
+  if (typeof url === 'string' && url.indexOf('/api/panels/') === 0 && opts.method === 'POST') {
+    opts.headers = Object.assign({}, opts.headers, { 'X-MC-Token': MC_TOKEN });
+  }
+  return _nativeFetch(url, opts);
+};
+
 // ── State ─────────────────────────────────────────────────────────────────────
 let panels = [];
 let activePanelId = null;
@@ -85,6 +96,7 @@ function connectWebSocket(panel, retryCount) {
 
   // Register input/resize handlers — disposed on WS close to prevent duplicates
   const dataDispose = panel.term.onData(function(data) {
+    panel._lastInput = Date.now();
     if (broadcastMode) {
       panels.forEach(function(p) {
         if (p.ws && p.ws.readyState === WebSocket.OPEN) p.ws.send(data);
@@ -111,6 +123,7 @@ function connectWebSocket(panel, retryCount) {
       model: panel.model,
       name: panel.name,
       flags: panel.flags || [],
+      resume_session: panel.sessionId || null,
       cols: panel.term.cols,
       rows: panel.term.rows,
     }));
@@ -123,10 +136,14 @@ function connectWebSocket(panel, retryCount) {
         const msg = JSON.parse(event.data);
         if (msg.type === 'error') {
           panel.term.write('\r\n\x1b[31mError: ' + msg.text + '\x1b[0m\r\n');
+        } else if (msg.type === 'session') {
+          panel.sessionId = msg.session_id;  // remembered so a reload or reconnect resumes it
+          saveLayout();
         }
       } catch(e) { panel.term.write(event.data); }
     } else {
       panel.term.write(new Uint8Array(event.data));
+      if (window.noteOutput) noteOutput(panel);
     }
   };
 
@@ -163,7 +180,7 @@ function connectWebSocket(panel, retryCount) {
 
 // ── Panel Management ──────────────────────────────────────────────────────────
 
-function createPanel(panelId, projectDir, model, name, flags) {
+function createPanel(panelId, projectDir, model, name, flags, sessionId) {
   const container = document.getElementById('panels');
   const el = document.createElement('div');
   el.className = 'panel';
@@ -178,6 +195,7 @@ function createPanel(panelId, projectDir, model, name, flags) {
       '<span class="tok" title="Tokens used in this session">&mdash;</span>' +
       '<span class="status disconnected" title="WebSocket connection status to the terminal process">connecting</span>' +
       '<button class="hdr-btn q-btn" onclick="openQueue(\'' + panelId + '\'); event.stopPropagation();" title="Prompt queue: line up prompts that are sent one by one when this session is idle">\u2630<span class="q-count"></span></button>' +
+      '<button class="hdr-btn" onclick="pasteClipboardImage(\'' + panelId + '\'); event.stopPropagation();" title="Paste the image on your clipboard into this session (or press Ctrl+V, or drop an image file here)">\u{1F5BC}</button>' +
       '<button class="hdr-btn" onclick="syncContext(\'' + panelId + '\'); event.stopPropagation();" title="Sync context from other sessions">\u21C4</button>' +
       '<button class="hdr-btn" onclick="toggleMaximize(\'' + panelId + '\'); event.stopPropagation();" title="Maximize / restore">&#x26F6;</button>' +
     '</div>' +
@@ -287,6 +305,7 @@ function createPanel(panelId, projectDir, model, name, flags) {
     flags: flags || [],
     name: displayName,
     manualClose: false,
+    sessionId: sessionId || null,
   };
 
   panels.push(panel);
@@ -294,6 +313,16 @@ function createPanel(panelId, projectDir, model, name, flags) {
   setActivePanel(panelId);
   updateLayout();
   saveLayout();
+}
+
+// A small thumbnail in the panel corner confirms what was pasted; it fades after a few seconds.
+function showPasteChip(panel, file) {
+  const url = URL.createObjectURL(file);
+  const chip = document.createElement('div');
+  chip.className = 'paste-chip';
+  chip.innerHTML = '<img alt="" src="' + url + '"><span>Image added to prompt</span>';
+  panel.element.appendChild(chip);
+  setTimeout(function() { chip.remove(); URL.revokeObjectURL(url); }, 5000);
 }
 
 function imageFilesFrom(dt) {
@@ -311,7 +340,7 @@ function uploadPastedImage(panelId, file) {
     body: file,
   }).then(function(r) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    if (panel) panel.term.focus();
+    if (panel) { showPasteChip(panel, file); panel.term.focus(); }
   }).catch(function(err) {
     alert('Image paste failed: ' + err.message);
   });
@@ -363,6 +392,7 @@ function restartActivePanel() {
     clearTimeout(panel._reconnectTimer); panel._reconnectTimer = null;
   }
   panel.term.clear();
+  panel.sessionId = null;  // an explicit restart starts a fresh conversation
   updatePanelStatus(panel, 'restarting\u2026', 'disconnected');
   connectWebSocket(panel, 0);
 }
@@ -765,12 +795,14 @@ window.addEventListener('resize', function() {
 const STORAGE_KEY = 'multiClaudeLayout';
 const SAVED_LAYOUTS_KEY = 'multiClaudeSavedLayouts';
 
-function getCurrentLayoutData() {
+function getCurrentLayoutData(withSessions) {
   var activeIdx = panels.findIndex(function(p) { return p.id === activePanelId; });
   return {
     layout: document.getElementById('layout-select').value,
     panels: panels.map(function(p) {
-      return { projectDir: p.projectDir, model: p.model, name: p.name, flags: p.flags || [] };
+      var cfg = { projectDir: p.projectDir, model: p.model, name: p.name, flags: p.flags || [] };
+      if (withSessions && p.sessionId) cfg.sessionId = p.sessionId;
+      return cfg;
     }),
     activeIdx: activeIdx,
   };
@@ -778,7 +810,7 @@ function getCurrentLayoutData() {
 
 function saveLayout() {
   if (panels.length === 0) return;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(getCurrentLayoutData())); } catch(e) {}
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(getCurrentLayoutData(true))); } catch(e) {}
 }
 
 function loadLayout() {
@@ -982,7 +1014,7 @@ if (saved && saved.panels && saved.panels.length > 0) {
   document.getElementById('layout-select').value = saved.layout || '2x2';
   updateLayout();
   saved.panels.forEach(function(cfg) {
-    createPanel(genId(), cfg.projectDir, cfg.model, cfg.name || null, cfg.flags || []);
+    createPanel(genId(), cfg.projectDir, cfg.model, cfg.name || null, cfg.flags || [], cfg.sessionId);
   });
   if (typeof saved.activeIdx === 'number' && saved.activeIdx >= 0 && saved.activeIdx < panels.length) {
     setActivePanel(panels[saved.activeIdx].id);
@@ -1383,7 +1415,17 @@ function pollTokens() {
       known ? info.last : null, info ? UNKNOWN_SESSION : null);
     setTokenItem('tk-session', 'This session (' + (shown ? shown.name || 'this panel' : 'active panel') + ')',
       known ? info.session : null, info ? UNKNOWN_SESSION : null);
-    setTokenItem('tk-today', 'Today (' + d.date + '): all Claude Code use on this PC, automation runs included', d.today);
+    var withCache = false;
+    try { withCache = localStorage.getItem('mcTodayCache') === '1'; } catch(e) {}
+    var today = Object.assign({}, d.today);
+    if (withCache) today.tokens += today.cache_read;
+    setTokenItem('tk-today', 'Today (' + d.date + '): all Claude Code use on this PC, any tool or folder', today);
+    var tdEl = document.getElementById('tk-today');
+    var srcLines = (d.sources || []).map(function(x) { return '  ' + x.path + ': ' + fmtTokens(x.tokens); }).join('\n');
+    if (withCache) tdEl.title = tdEl.title.replace('Cache reads (not counted)', 'Cache reads (counted)');
+    tdEl.title += '\n\nLog folders read:\n' + (srcLines || '  (none found)') +
+      '\n\nClick to ' + (withCache ? 'leave out' : 'include') + ' cache reads (' + fmtTokens(d.today.cache_read) + ') in this number.';
+    tdEl.querySelector('.tk-name').textContent = withCache ? 'Today (+cache)' : 'Today';
     document.getElementById('tk-panel').textContent = shown ? (shown.name || '') : '';
   }).catch(function() {});
 }

@@ -11,7 +11,7 @@ panel owns, like an automation run, joins today's total within about 30 seconds.
 the app's own localhost page can open a terminal or call the API, so other websites open
 in your browser can't reach it.
 
-It runs on **Windows**: the terminal backend uses `pywinpty`.
+It is built for **Windows** (`pywinpty`). On macOS and Linux it falls back to `ptyprocess`; that path is untested.
 
 ## Requirements
 
@@ -39,6 +39,15 @@ It serves on http://localhost:8765 (local only) and opens your browser. Options:
 - `--port 8766` to use another port, for example when 8765 is already in use
 - `--no-browser` to skip opening the browser
 
+## Features worth knowing
+
+- **Images:** press Ctrl+V with an image on the clipboard, click the picture button in a panel header, or drop an image file on a panel. It is saved under `%TEMP%\multi-claude-pastes` (files older than a week are deleted at startup) and its path is typed into the prompt.
+- **Resume:** a panel that reconnects, or a page that reloads or restarts with the app, picks its conversation back up (`claude --resume`). **Restart** (Ctrl+Shift+R) starts a fresh one.
+- **Notify:** turn on **Notify** to get a tab-title count, a pulsing border and a desktop notification when a background panel finishes working or waits for you.
+- **Search all** (Ctrl+Shift+G) searches the scrollback of every panel. **F1** lists the shortcuts.
+- **Today** in the token bar counts every Claude Code log on the PC. It reads `~/.claude`, `$CLAUDE_CONFIG_DIR`, `~/.config/claude` and Claude Desktop's agent sessions. To add more folders (a WSL home, another profile) set `MULTI_CLAUDE_EXTRA_LOG_DIRS` (separate with `;`) or create `token_sources.json` next to `multi_claude.py`: `{"dirs": ["\\\\wsl$\\Ubuntu\\home\\me\\.claude\\projects"]}`. Hover the number to see each folder's share; click it to include cache reads. Only tools that write Claude Code logs can be counted; claude.ai chats and other vendors' tools leave nothing to read.
+- Commits made in panels need a git identity: `git config --global user.name "..."` and `user.email`. The server warns at startup if they are missing.
+
 ## Automations
 
 Each automation is a folder under `automations/<slug>/` with an `automation.json` and a
@@ -57,7 +66,8 @@ python run_automation.py --remove-schedules  # remove them again
 
 ## Project layout
 
-- `multi_claude.py`: the web server and the browser UI
+- `multi_claude.py`: the web server (terminals, API)
+- `static/`: the browser UI (`index.html`, `app.css`, `app.js`, `extras.js`) and a local copy of xterm.js in `vendor/`, so the app works offline
 - `origin_guard.py`: lets only the app's own localhost page use the API and terminals
 - `token_usage.py`: reads Claude Code's session logs to count tokens for the token bar
 - `automation_engine.py`: automation runner, scheduler, approvals and the `/api/automations/*` endpoints
@@ -73,6 +83,7 @@ From the repo root, install the app's packages plus pytest once, then run the su
 ```
 pip install -r requirements-dev.txt
 python -m pytest tests
+python -m ruff check .
 ```
 
 GitHub Actions runs the same suite on Windows on every push (the **Tests** workflow).

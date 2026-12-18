@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Multi-Claude Terminal</title>
+<meta name="mc-token" content="__MC_TOKEN__">
 <link rel="stylesheet" href="/static/vendor/xterm.min.css" />
 <script src="/static/vendor/xterm.min.js"></script>
 <script src="/static/vendor/addon-fit.min.js"></script>
@@ -50,6 +51,10 @@
     <button onclick="changeFontSize(-1)" title="Decrease font size (all panels)">A&#x2212;</button>
     <button onclick="changeFontSize(1)" title="Increase font size (all panels)">A+</button>
     <span class="sep"></span>
+    <button id="notify-btn" onclick="toggleNotify()" title="Tell me (tab title, border pulse, desktop notification) when a background panel finishes or needs input">Notify</button>
+    <button onclick="openGlobalSearch()" title="Search the scrollback of every panel (Ctrl+Shift+G)">Search all</button>
+    <button onclick="openHelp()" title="Keyboard shortcuts (F1)">?</button>
+    <span class="sep"></span>
     <button onclick="promptSaveLayout()" title="Save the current panel arrangement as a named layout">Save Layout</button>
     <select id="saved-layouts" onchange="loadNamedLayout()" style="max-width:140px" title="Load a previously saved panel layout">
       <option value="">Load Layout...</option>
@@ -66,7 +71,7 @@
   <span class="tk-label">Tokens</span>
   <span class="tk-item" id="tk-last" title="Tokens for the last message you sent in the active panel">Last message <span class="tk-val">&mdash;</span></span>
   <span class="tk-item" id="tk-session" title="Tokens for the active panel's session so far">This session <span class="tk-val">&mdash;</span></span>
-  <span class="tk-item" id="tk-today" title="All Claude Code use on this PC since midnight, automation runs included">Today <span class="tk-val">&mdash;</span></span>
+  <span class="tk-item" id="tk-today" style="cursor:pointer" title="All Claude Code use on this PC since midnight, automation runs included"><span class="tk-name">Today</span> <span class="tk-val">&mdash;</span></span>
   <span class="tk-panel" id="tk-panel"></span>
 </div>
 
@@ -103,9 +108,12 @@
   <kbd>Ctrl+Shift+&rarr;/&larr;</kbd> next/prev &nbsp;
   <kbd>Ctrl+F</kbd> search &nbsp;
   <kbd>Ctrl+Shift+T</kbd> cross-tab &nbsp;
+  <kbd>Ctrl+Shift+G</kbd> search all &nbsp;
+  <kbd>F1</kbd> help &nbsp;
   Dbl-click title to rename &bull; Drag header to reorder
 </div>
 
 <script src="/static/app.js"></script>
+<script src="/static/extras.js"></script>
 </body>
 </html>

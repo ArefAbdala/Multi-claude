@@ -23,5 +23,11 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Check syntax
         run: python -c "import py_compile; [py_compile.compile(f, doraise=True) for f in ('multi_claude.py', 'automation_engine.py', 'run_automation.py')]"
+      - name: Lint
+        run: python -m ruff check .
+      - name: Check the page's JavaScript parses
+        run: |
+          node --check static/app.js
+          node --check static/extras.js
       - name: Run tests
         run: python -m pytest tests -v

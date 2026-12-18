@@ -284,5 +284,67 @@ class LightTrackingTests(unittest.TestCase):
             self.assertEqual(a, b)
 
 
+class MultipleRootsTests(unittest.TestCase):
+    """Today's total adds up every log folder, e.g. another Claude profile or WSL."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.a, self.b = base / "a", base / "b"
+        write_log(self.a / "proj" / "one.jsonl", [reply("a1", 0, out=5)])
+        write_log(self.b / "proj" / "two.jsonl", [reply("b1", 0, inp=2, out=3), reply("a1", 1, out=5)])
+
+    def test_today_sums_all_roots_and_counts_a_shared_reply_once(self):
+        t = tu.TokenTracker(roots=[self.a, self.b])
+        s = t.snapshot({})
+        self.assertEqual(s["today"]["tokens"], 10)  # 5 + (2+3); "a1" is in both folders
+        self.assertEqual({x["path"] for x in s["sources"]}, {str(self.a), str(self.b)})
+
+    def test_a_missing_root_is_ignored(self):
+        t = tu.TokenTracker(roots=[self.a, Path(self.tmp.name) / "gone"])
+        self.assertEqual(t.snapshot({})["today"]["tokens"], 5)
+
+    def test_panel_session_is_found_in_any_root(self):
+        write_log(self.b / "proj" / f"{SID}.jsonl", [prompt("hi", 0), reply("s1", 1, out=9)])
+        t = tu.TokenTracker(roots=[self.a, self.b])
+        self.assertEqual(t.snapshot({"p": SID})["panels"]["p"]["session"]["tokens"], 9)
+
+    def test_extra_dirs_come_from_the_environment(self):
+        env = {"MULTI_CLAUDE_EXTRA_LOG_DIRS": str(self.b), "CLAUDE_CONFIG_DIR": str(self.a.parent / "cfg")}
+        with unittest.mock.patch.dict(os.environ, env), \
+             unittest.mock.patch.object(tu, "SOURCES_FILE", Path(self.tmp.name) / "none.json"), \
+             unittest.mock.patch.object(tu, "_desktop_agent_roots", return_value=[]), \
+             unittest.mock.patch.object(Path, "home", return_value=Path(self.tmp.name) / "home"):
+            self.assertEqual(tu.log_roots(), [self.b])
+
+    def test_sources_file_adds_folders(self):
+        cfg = Path(self.tmp.name) / "token_sources.json"
+        cfg.write_text(json.dumps({"dirs": [str(self.a)]}), encoding="utf-8")
+        with unittest.mock.patch.dict(os.environ, {"MULTI_CLAUDE_EXTRA_LOG_DIRS": ""}), \
+             unittest.mock.patch.object(tu, "SOURCES_FILE", cfg), \
+             unittest.mock.patch.object(tu, "_desktop_agent_roots", return_value=[]), \
+             unittest.mock.patch.object(tu, "projects_dir", return_value=Path(self.tmp.name) / "nope"), \
+             unittest.mock.patch.object(Path, "home", return_value=Path(self.tmp.name) / "home"):
+            self.assertEqual(tu.log_roots(), [self.a])
+
+
+class ResumeFlagsTests(unittest.TestCase):
+    def test_resumes_when_the_log_exists(self):
+        with tempfile.TemporaryDirectory() as d:
+            write_log(Path(d) / "proj" / f"{SID}.jsonl", [prompt("hi", 0)])
+            with unittest.mock.patch.object(tu, "log_roots", return_value=[Path(d)]):
+                self.assertEqual(tu.resume_flags(SID), (["--resume", SID], SID))
+
+    def test_fresh_session_with_same_id_when_no_log(self):
+        with tempfile.TemporaryDirectory() as d, \
+             unittest.mock.patch.object(tu, "log_roots", return_value=[Path(d)]):
+            self.assertEqual(tu.resume_flags(SID), (["--session-id", SID], SID))
+
+    def test_rejects_bad_ids(self):
+        self.assertEqual(tu.resume_flags(None), ([], None))
+        self.assertEqual(tu.resume_flags("../../etc/passwd"), ([], None))
+
+
 if __name__ == "__main__":
     unittest.main()

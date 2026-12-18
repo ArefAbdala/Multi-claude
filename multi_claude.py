@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shlex
 import shutil
 import sys
@@ -30,7 +31,35 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from winpty import PtyProcess
+try:
+    from winpty import PtyProcess  # Windows (pywinpty)
+except ImportError:  # macOS / Linux: same calls through ptyprocess
+    import ptyprocess
+
+    class PtyProcess:  # noqa: D101 - adapter, see below
+        """Gives ptyprocess the small str-based API the app uses from pywinpty."""
+
+        def __init__(self, proc):
+            self._p = proc
+
+        @classmethod
+        def spawn(cls, argv, cwd=None, env=None, dimensions=(24, 80)):
+            return cls(ptyprocess.PtyProcess.spawn(argv, cwd=cwd, env=env, dimensions=dimensions))
+
+        def read(self, size=4096):
+            return self._p.read(size)  # bytes; raises EOFError at the end
+
+        def write(self, data):
+            self._p.write(data.encode("utf-8") if isinstance(data, str) else data)
+
+        def setwinsize(self, rows, cols):
+            self._p.setwinsize(rows, cols)
+
+        def isalive(self):
+            return self._p.isalive()
+
+        def terminate(self):
+            self._p.terminate(force=True)
 
 import token_usage
 import automation_engine
@@ -42,6 +71,8 @@ log = logging.getLogger("multi_claude")
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app):
+    _prune_pastes()
+    _warn_git_identity()
     tasks = [asyncio.create_task(automation_engine.scheduler_loop()),
              asyncio.create_task(_queue_pump())]
     try:
@@ -59,6 +90,14 @@ app.add_middleware(OriginGuard)
 app.include_router(automation_engine.router)
 
 CLAUDE_CLI = shutil.which("claude")
+# Per-run secret the page sends with calls that write into a terminal or to disk, so a
+# stray local program can't use them without first loading the page (see origin_guard.py).
+API_TOKEN = secrets.token_urlsafe(24)
+
+
+def _require_token(request: Request) -> None:
+    if not secrets.compare_digest(request.headers.get("x-mc-token", ""), API_TOKEN):
+        raise HTTPException(status_code=403, detail="Missing or wrong API token")
 _server_start = time.time()
 
 # Tracks currently-alive PTY sessions: panel_id → {start, dir}
@@ -151,7 +190,7 @@ def _enqueue(panel_id: str, text: str, source: str) -> dict:
 def enqueue_for_panel_name(name: str, text: str, source: str):
     """Used by automations with target {"panel": name}. Returns panel id or None."""
     with _state_lock:
-        for pid, info in _active_ptys.items():
+        for pid, info in _active_ptys.items():  # noqa: B007 (pid is used after the loop)
             if info.get("name", "").strip().lower() == name.strip().lower():
                 pty_proc = info.get("pty")
                 if pty_proc and pty_proc.isalive():
@@ -201,7 +240,9 @@ async def queue_clear(panel_id: str, item_id: str = ""):
 
 @app.get("/")
 async def index():
-    return HTMLResponse((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+    page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    return HTMLResponse(page.replace("__MC_TOKEN__", API_TOKEN),
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/cwd")
@@ -302,13 +343,19 @@ async def get_tokens():
     return await asyncio.to_thread(_token_tracker.snapshot, sessions)
 
 
+INJECT_MAX_CHARS = 100_000
+
+
 @app.post("/api/panels/{panel_id}/inject")
 async def inject_text(panel_id: str, request: Request):
     """Write text directly into a panel's PTY stdin (types it as user input)."""
+    _require_token(request)
     body = await request.json()
     text = body.get("text", "")
     if not text:
         raise HTTPException(status_code=400, detail="text required")
+    if len(text) > INJECT_MAX_CHARS:
+        raise HTTPException(status_code=413, detail="text too large")
     with _state_lock:
         info = _active_ptys.get(panel_id)
     if not info:
@@ -328,6 +375,17 @@ _IMAGE_EXTS = {
 }
 
 
+def _prune_pastes(max_age_days: int = 7) -> None:
+    """Delete pasted images older than a week so the temp folder doesn't fill up."""
+    cutoff = time.time() - max_age_days * 86400
+    try:
+        for f in PASTE_DIR.glob("paste-*"):
+            if f.stat().st_mtime < cutoff:
+                f.unlink()
+    except OSError:
+        pass
+
+
 @app.post("/api/panels/{panel_id}/paste-image")
 async def paste_image(panel_id: str, request: Request):
     """Save a pasted/dropped image and type its file path into the panel's PTY.
@@ -336,6 +394,7 @@ async def paste_image(panel_id: str, request: Request):
     forward clipboard images itself. The path goes in as a bracketed paste with
     no Enter, so the user can add text before sending.
     """
+    _require_token(request)
     ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     ext = _IMAGE_EXTS.get(ctype)
     if not ext:
@@ -389,6 +448,21 @@ async def restart_server():
 
     asyncio.ensure_future(_do_restart())
     return {"status": "restarting"}
+
+
+def _warn_git_identity() -> None:
+    """Commits fail without a git name and email; say so up front instead of mid-task."""
+    try:
+        import subprocess
+        missing = [k for k in ("user.name", "user.email")
+                   if not subprocess.run(["git", "config", k], capture_output=True, text=True,
+                                         timeout=5).stdout.strip()]
+    except Exception:
+        return
+    if missing:
+        log.warning("git has no %s set, so commits made in panels will fail. Fix: "
+                    'git config --global user.name "Your Name"; '
+                    'git config --global user.email "you@example.com"', " or ".join(missing))
 
 
 _git_sync_cache: dict = {"ts": 0.0, "data": None}
@@ -494,6 +568,12 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
     env.pop("CLAUDECODE", None)
 
     # Start with a known session id so the token bar can find this panel's log
+    # A panel that reconnects (or the page reloading) picks its conversation back up.
+    resume_sid = init.get("resume_session")
+    own_session_flags = ("--resume", "-r", "--continue", "-c", "--session-id")
+    if (isinstance(resume_sid, str) and resume_sid
+            and not any(f.split("=")[0] in own_session_flags for f in extra_flags)):
+        extra_flags = extra_flags + token_usage.resume_flags(resume_sid)[0]
     sid_flags, session_id = token_usage.session_flags(extra_flags)
     cmd = [CLAUDE_CLI, "--model", model] + extra_flags + sid_flags
     # Teach the session how to create automations ("do this in automation")
@@ -528,6 +608,8 @@ async def terminal_ws(websocket: WebSocket, panel_id: str):
 
     loop = asyncio.get_running_loop()
     closed = threading.Event()
+    if session_id:
+        await websocket.send_json({"type": "session", "session_id": session_id})
 
     # Reader thread: PTY stdout -> WebSocket
     def reader():
