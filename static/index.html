@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Multi-Claude Terminal</title>
+<link rel="stylesheet" href="/static/vendor/xterm.min.css" />
+<script src="/static/vendor/xterm.min.js"></script>
+<script src="/static/vendor/addon-fit.min.js"></script>
+<script src="/static/vendor/addon-web-links.min.js"></script>
+<script src="/static/vendor/addon-search.min.js"></script>
+<link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+
+<div id="crash-banner">
+  <span class="crash-msg">&#x26A0; Server offline &mdash; <span id="crash-elapsed">waiting&hellip;</span></span>
+  <span class="crash-actions">
+    <button onclick="runDiagnostics()" title="Open diagnostics panel to check server health and fix issues">Diagnose &amp; Fix</button>
+    <button onclick="location.reload()" title="Reload the page and reconnect to the server">Reload page</button>
+  </span>
+</div>
+
+<div id="header">
+  <div class="title-wrap">
+    <h1><span class="logo">&#x2733;</span>Multi-Claude <span class="sub">Terminal</span></h1>
+    <div class="view-tabs">
+      <button id="tab-terminals" class="vtab active" onclick="showView('terminals')" title="Interactive Claude terminal panels">Terminals</button>
+      <button id="tab-automations" class="vtab" onclick="showView('automations')" title="Saved Claude tasks: run on demand, on a schedule, or queued into panels">Automations <span id="auto-badge" class="vbadge"></span></button>
+    </div>
+  </div>
+  <div class="actions" id="term-actions">
+    <label title="Choose how many panels are arranged in the grid">Layout:</label>
+    <select id="layout-select" onchange="updateLayout()" title="Choose how many panels are arranged in the grid">
+      <option value="1x1">1 panel</option>
+      <option value="2x1">2 cols</option>
+      <option value="1x2">2 rows</option>
+      <option value="2x2" selected>2x2 grid</option>
+      <option value="3x2">3x2 grid</option>
+      <option value="3x3">3x3 grid</option>
+    </select>
+    <button class="primary" onclick="promptAddPanel()" title="Add a new Claude terminal panel (Ctrl+Shift+A)">+ Add</button>
+    <button onclick="duplicateActivePanel()" title="Duplicate active panel (same dir/model) (Ctrl+Shift+P)">Dup</button>
+    <button class="danger" onclick="removeActivePanel()" title="Remove the currently focused panel (Ctrl+Shift+D)">&#x2212; Remove</button>
+    <button class="danger" onclick="stopActivePanel()" title="Kill the Claude process in the active panel (Ctrl+Shift+S)">Stop</button>
+    <button onclick="restartActivePanel()" title="Stop and restart Claude in the active panel (Ctrl+Shift+R)">Restart</button>
+    <span class="sep"></span>
+    <button id="broadcast-btn" onclick="toggleBroadcast()" title="Send keystrokes to ALL panels simultaneously">Broadcast</button>
+    <button id="crosstab-btn" onclick="toggleCrossTab()" title="Relay keystrokes to panels in ALL browser tabs (Ctrl+Shift+T)">Cross-tab</button>
+    <button onclick="changeFontSize(-1)" title="Decrease font size (all panels)">A&#x2212;</button>
+    <button onclick="changeFontSize(1)" title="Increase font size (all panels)">A+</button>
+    <span class="sep"></span>
+    <button onclick="promptSaveLayout()" title="Save the current panel arrangement as a named layout">Save Layout</button>
+    <select id="saved-layouts" onchange="loadNamedLayout()" style="max-width:140px" title="Load a previously saved panel layout">
+      <option value="">Load Layout...</option>
+    </select>
+    <button onclick="deleteNamedLayout()" title="Delete the currently selected saved layout">Del</button>
+    <span class="sep"></span>
+    <button class="danger" onclick="resetLayout()" title="Remove all panels and reset to the default empty state">Reset All</button>
+    <span id="git-sync" class="checking" onclick="refreshGitSync()" title="GitHub sync status — click to refresh">checking…</span>
+    <button onclick="restartApp()" title="Pull latest from GitHub and restart all sessions">Restart App</button>
+  </div>
+</div>
+
+<div id="token-bar">
+  <span class="tk-label">Tokens</span>
+  <span class="tk-item" id="tk-last" title="Tokens for the last message you sent in the active panel">Last message <span class="tk-val">&mdash;</span></span>
+  <span class="tk-item" id="tk-session" title="Tokens for the active panel's session so far">This session <span class="tk-val">&mdash;</span></span>
+  <span class="tk-item" id="tk-today" title="All Claude Code use on this PC since midnight, automation runs included">Today <span class="tk-val">&mdash;</span></span>
+  <span class="tk-panel" id="tk-panel"></span>
+</div>
+
+<div id="panels"></div>
+
+<div id="automations-view">
+  <div class="auto-card auto-builder">
+    <div class="auto-builder-title"><span class="spark">&#x2733;</span> Ask Claude to automate something</div>
+    <textarea id="auto-request" rows="2" placeholder="e.g. Every weekday at 8am, pull the latest Plan-My-Trip, run its tests, and summarize anything that broke"></textarea>
+    <div class="auto-builder-row">
+      <span class="hint">Claude writes the automation into <code>automations/&lt;name&gt;/</code>. Nothing runs until you or its schedule starts it. <kbd style="font-size:10px">Ctrl+Enter</kbd> to send.</span>
+      <button class="abtn primary" id="auto-build-btn" onclick="submitAutomationRequest()">Create automation</button>
+    </div>
+    <div id="auto-build-status"></div>
+  </div>
+  <div class="auto-main">
+    <div class="auto-card auto-list-col">
+      <div class="auto-col-hdr"><span>Automations</span><button class="abtn small" onclick="autoNewBlank()" title="Create an empty automation and fill it in by hand">+ Blank</button><button class="abtn small" onclick="syncSchedules()" title="Register all enabled schedules with Windows Task Scheduler so they run without Multi-Claude open" id="auto-sync-btn">&#x1F5D3; Sync</button></div>
+      <div id="auto-list"></div>
+      <div class="auto-col-hdr" style="border-top:1px solid var(--border)"><span>Activity</span></div>
+      <div class="auto-events" id="auto-events" style="border-top:none;padding-top:0"></div>
+      <div class="auto-dir" id="auto-dir"></div>
+    </div>
+    <div class="auto-card auto-detail-col" id="auto-detail"></div>
+  </div>
+</div>
+
+<div id="shortcuts" title="Keyboard shortcuts — click any panel first to give it focus">
+  <kbd title="Open the Add Panel dialog">Ctrl+Shift+A</kbd> add &nbsp;
+  <kbd>Ctrl+Shift+P</kbd> dup &nbsp;
+  <kbd>Ctrl+Shift+D</kbd> remove &nbsp;
+  <kbd>Ctrl+Shift+S</kbd> stop &nbsp;
+  <kbd>Ctrl+Shift+R</kbd> restart &nbsp;
+  <kbd>Ctrl+Shift+&rarr;/&larr;</kbd> next/prev &nbsp;
+  <kbd>Ctrl+F</kbd> search &nbsp;
+  <kbd>Ctrl+Shift+T</kbd> cross-tab &nbsp;
+  Dbl-click title to rename &bull; Drag header to reorder
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
