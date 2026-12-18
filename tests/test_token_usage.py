@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -192,6 +193,95 @@ class TrackerTests(unittest.TestCase):
                 os.environ.pop("CLAUDE_CONFIG_DIR")
             else:
                 os.environ["CLAUDE_CONFIG_DIR"] = old
+
+
+class LightTrackingTests(unittest.TestCase):
+    """The tracker forgets logs it no longer needs and lists the folder only now and then."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.log = self.root / "C--Users-me-home" / f"{SID}.jsonl"
+        self.other = self.root / "other-project" / "run.jsonl"
+        self.tracker = tu.TokenTracker(self.root, rescan_seconds=3600)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def snap(self, sessions=None):
+        return self.tracker.snapshot({} if sessions is None else sessions, now=NOW + timedelta(hours=1))
+
+    def age(self, path, days=2):
+        then = time.time() - days * 86400
+        os.utime(path, (then, then))
+
+    def test_logs_from_before_today_are_dropped_from_memory(self):
+        write_log(self.other, [reply("b", 0, out=4)])
+        self.assertEqual(self.snap()["today"]["tokens"], 4)
+        self.assertIn(self.other, self.tracker._files)
+        self.age(self.other)  # the day is over for this log
+        self.assertEqual(self.snap()["today"]["tokens"], 0)
+        self.assertNotIn(self.other, self.tracker._files)
+
+    def test_open_panel_keeps_its_old_log_until_closed(self):
+        write_log(self.log, [prompt("hi", 0), reply("a", 1, out=5)])
+        self.age(self.log)
+        p = self.snap({"p1": SID})["panels"]["p1"]
+        self.assertEqual(p["session"]["tokens"], 5)
+        self.assertIn(self.log, self.tracker._files)
+        self.snap({})  # panel closed
+        self.assertNotIn(self.log, self.tracker._files)
+        self.assertNotIn(SID, self.tracker._session_paths)
+        # Reopened: read again from the start, same numbers
+        self.assertEqual(self.snap({"p1": SID})["panels"]["p1"]["session"]["tokens"], 5)
+
+    def test_folder_is_listed_only_every_rescan_seconds(self):
+        calls = []
+        real = tu.Path.rglob
+
+        def counting(path, pattern, *a, **kw):
+            calls.append(pattern)
+            return real(path, pattern, *a, **kw)
+
+        with unittest.mock.patch.object(tu.Path, "rglob", counting):
+            for _ in range(5):
+                self.snap()
+            self.assertEqual(len(calls), 1)
+            self.tracker.rescan_seconds = 0
+            self.snap()
+            self.assertEqual(len(calls), 2)
+
+    def test_new_lines_in_todays_logs_count_between_listings(self):
+        write_log(self.other, [reply("b", 0, out=4)])
+        self.assertEqual(self.snap()["today"]["tokens"], 4)
+        write_log(self.other, [reply("c", 1, out=6)], mode="a")
+        self.assertEqual(self.snap()["today"]["tokens"], 10)
+
+    def test_new_unowned_log_joins_today_at_next_listing(self):
+        self.assertEqual(self.snap()["today"]["tokens"], 0)
+        write_log(self.other, [reply("b", 0, out=4)])
+        self.assertEqual(self.snap()["today"]["tokens"], 0)
+        self.tracker.rescan_seconds = 0
+        self.assertEqual(self.snap()["today"]["tokens"], 4)
+
+    def test_new_panel_log_counts_today_at_once(self):
+        self.assertEqual(self.snap()["today"]["tokens"], 0)
+        write_log(self.log, [prompt("hi", 0), reply("a", 1, out=5)])
+        write_log(self.log.with_suffix("") / "subagents" / "agent-1.jsonl", [reply("s", 2, out=8)])
+        s = self.snap({"p1": SID})
+        self.assertEqual(s["panels"]["p1"]["session"]["tokens"], 13)
+        self.assertEqual(s["today"]["tokens"], 13)
+
+    def test_same_numbers_as_listing_every_time(self):
+        write_log(self.log, [prompt("hi", 0), reply("a", 1, inp=3, cw=10, cr=50, out=5)])
+        write_log(self.other, [reply("b", 0, out=4)])
+        always = tu.TokenTracker(self.root, rescan_seconds=0)
+        for step in range(3):
+            write_log(self.log, [reply(f"x{step}", 2 + step, out=step + 1)], mode="a")
+            write_log(self.other, [reply(f"y{step}", 2 + step, out=step + 2)], mode="a")
+            a = self.snap({"p1": SID})
+            b = always.snapshot({"p1": SID}, now=NOW + timedelta(hours=1))
+            self.assertEqual(a, b)
 
 
 if __name__ == "__main__":
