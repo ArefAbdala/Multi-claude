@@ -22,12 +22,16 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
       - name: Check syntax
-        run: python -c "import py_compile; [py_compile.compile(f, doraise=True) for f in ('multi_claude.py', 'automation_engine.py', 'run_automation.py')]"
+        # Every Python file at the top level, so a new module is never left out.
+        run: python -c "import glob, py_compile; [py_compile.compile(f, doraise=True) for f in sorted(glob.glob('*.py'))]"
       - name: Lint
         run: python -m ruff check .
       - name: Check the page's JavaScript parses
         run: |
+          node --check static/grid.js
           node --check static/app.js
           node --check static/extras.js
+      - name: Run JavaScript tests
+        run: node --test tests/js/grid.test.js
       - name: Run tests
         run: python -m pytest tests -v

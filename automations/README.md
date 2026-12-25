@@ -151,8 +151,10 @@ stops Claude and still records the exit code.
   terminal or call the API (see `origin_guard.py`).
 - `tests/test_server.py` checks that every automation route that writes, runs or deletes
   refuses a request without the page's token.
-- `tests/test_run_automation.py` checks the standalone runner: it refuses slugs like `../x`
-  that would reach outside `automations/`, and a run that breaks off partway stops Claude,
+- `tests/test_run_automation.py` checks the standalone runner: reading automation.json and
+  prompt.md, the lock file, the runs it skips (disabled, empty prompt, high impact, panel
+  target), the Task Scheduler commands, the log lines, its refusal of slugs like `../x` that
+  would reach outside `automations/`, and that a run that breaks off partway stops Claude,
   records the exit code and releases the lock.
 - `tests/test_engine_files.py` checks the lock file (one winner when runs start together,
   stale locks taken over), the Windows-safe process check, and that config and state files

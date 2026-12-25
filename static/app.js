@@ -597,58 +597,24 @@ function updateLayout() {
 }
 
 // ── Extend a panel over its neighbours ───────────────────────────────────────
-// panel.ext = {left, right, up, down}: extra grid cells the panel covers. Panels
-// whose cell falls inside an extended panel are hidden (their sessions keep running).
-
-function extRect(p, i, cols, rows) {
-  const e = p.ext, r = Math.floor(i / cols), c = i % cols;
-  const r0 = Math.max(0, r - e.up), r1 = Math.min(rows - 1, r + e.down);
-  const c0 = Math.max(0, c - e.left), c1 = Math.min(cols - 1, c + e.right);
-  return { r0: r0, r1: r1, c0: c0, c1: c1 };
-}
-
-function rectsOverlap(a, b) {
-  return a.r0 <= b.r1 && b.r0 <= a.r1 && a.c0 <= b.c1 && b.c0 <= a.c1;
-}
-
-function extIsSet(p) {
-  const e = p.ext;
-  return !!e && (e.left || e.right || e.up || e.down);
-}
+// The grid maths (extRect, layoutExtents, stepExtent, ...) is in grid.js.
 
 function applyExtents(cols, rows) {
-  const rects = [];
+  const lay = layoutExtents(panels.map(function(p) { return p.ext; }), cols, rows);
   panels.forEach(function(p, i) {
-    const r = Math.floor(i / cols), c = i % cols;
-    let rc = { r0: r, r1: r, c0: c, c1: c };
-    if (extIsSet(p)) {
-      rc = extRect(p, i, cols, rows);
-      // Keep extents disjoint: an older one that now collides is dropped
-      const clash = rects.some(function(o) { return o.panel !== p && rectsOverlap(o.rc, rc); });
-      if (clash) { p.ext = { left: 0, right: 0, up: 0, down: 0 }; p.extHist = []; rc = { r0: r, r1: r, c0: c, c1: c }; }
-    }
-    rects.push({ panel: p, rc: rc, extended: extIsSet(p) });
-  });
-  panels.forEach(function(p, i) {
-    const rc = rects[i].rc;
-    const hidden = rects.some(function(o, j) {
-      if (j === i || !o.extended) return false;
-      const r = Math.floor(i / cols), c = i % cols;
-      return r >= o.rc.r0 && r <= o.rc.r1 && c >= o.rc.c0 && c <= o.rc.c1;
-    });
-    p.element.classList.toggle('ext-hidden', hidden);
-    p.element.classList.toggle('extended', rects[i].extended);
+    const o = lay[i];
+    if (o.dropped) { p.ext = noExt(); p.extHist = []; }
+    p.element.classList.toggle('ext-hidden', o.hidden);
+    p.element.classList.toggle('extended', o.extended);
     // Grey out arrows that point at the edge of the grid (nothing left to cover)
-    const r = Math.floor(i / cols), c = i % cols, e = p.ext || { left: 0, right: 0, up: 0, down: 0 };
-    const room = { left: c - e.left, right: cols - 1 - c - e.right, up: r - e.up, down: rows - 1 - r - e.down };
     p.element.querySelectorAll('.ext-btn[data-dir]').forEach(function(b) {
-      const none = room[b.getAttribute('data-dir')] <= 0;
+      const none = o.room[b.getAttribute('data-dir')] <= 0;
       b.disabled = none;
       b.style.opacity = none ? '0.25' : '';
       b.style.cursor = none ? 'default' : '';
     });
-    p.element.style.gridRow = (rc.r0 + 1) + ' / ' + (rc.r1 + 2);
-    p.element.style.gridColumn = (rc.c0 + 1) + ' / ' + (rc.c1 + 2);
+    p.element.style.gridRow = (o.rc.r0 + 1) + ' / ' + (o.rc.r1 + 2);
+    p.element.style.gridColumn = (o.rc.c0 + 1) + ' / ' + (o.rc.c1 + 2);
   });
 }
 
@@ -658,21 +624,10 @@ function extendPanel(panelId, dir) {
   const p = panels[idx];
   const cols = layoutCols();
   const rows = Math.max(parseInt(document.getElementById('layout-select').value.split('x')[1]) || 1, Math.ceil(panels.length / cols));
-  const r = Math.floor(idx / cols), c = idx % cols;
-  if (!p.ext) p.ext = { left: 0, right: 0, up: 0, down: 0 };
-  if (!p.extHist) p.extHist = [];
-  if (dir === 'reset') { p.ext = { left: 0, right: 0, up: 0, down: 0 }; p.extHist = []; }
-  else if (dir === 'undo') {
-    const last = p.extHist.pop();
-    if (!last) return;
-    if (p.ext[last] > 0) p.ext[last]--;
-  } else {
-    // Grow the grid if the panel is already at its edge in a horizontal direction
-    const limit = { left: c, right: cols - 1 - c, up: r, down: rows - 1 - r }[dir];
-    if (p.ext[dir] >= limit) return;
-    p.ext[dir]++;
-    p.extHist.push(dir);
-  }
+  const next = stepExtent(p.ext, p.extHist, dir, idx, cols, rows);
+  if (!next) return;
+  p.ext = next.ext;
+  p.extHist = next.hist;
   setActivePanel(panelId);
   updateLayout();
 }

@@ -67,14 +67,14 @@ python run_automation.py --remove-schedules  # remove them again
 ## Project layout
 
 - `multi_claude.py`: the web server (terminals, API)
-- `static/`: the browser UI (`index.html`, `app.css`, `app.js`, `extras.js`) and a local copy of xterm.js in `vendor/`, so the app works offline
+- `static/`: the browser UI (`index.html`, `app.css`, `app.js`, `extras.js`, `grid.js`) and a local copy of xterm.js in `vendor/`, so the app works offline
 - `origin_guard.py`: lets only the app's own localhost page use the API and terminals
   (every POST, PUT and DELETE also needs the page's per-run token, so other programs on the PC can't drive the app)
 - `token_usage.py`: reads Claude Code's session logs to count tokens for the token bar
 - `automation_engine.py`: automation runner, scheduler, approvals and the `/api/automations/*` endpoints
 - `run_automation.py`: standalone runner used by Windows Task Scheduler
 - `automations/`: automation definitions
-- `tests/`: unit tests
+- `tests/`: unit tests (`tests/js/` holds the JavaScript ones, run with Node's built-in test runner)
 - `.github/workflows/tests.yml`: runs the tests on Windows on every push
 
 ## Tests
@@ -85,9 +85,10 @@ From the repo root, install the app's packages plus pytest once, then run the su
 pip install -r requirements-dev.txt
 python -m pytest tests
 python -m ruff check .
+node --test tests/js/grid.test.js
 ```
 
-GitHub Actions runs the same suite on Windows on every push (the **Tests** workflow).
+The JavaScript tests need only Node (no npm packages). GitHub Actions runs the same suite on Windows on every push (the **Tests** workflow).
 
 ## Logs
 

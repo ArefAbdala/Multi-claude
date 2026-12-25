@@ -117,7 +117,7 @@ class ServerTests(unittest.TestCase):
         self.assertIn(mc.API_TOKEN, r.text)
         self.assertNotIn("__MC_TOKEN__", r.text)
         self.assertNotIn("cdn.jsdelivr.net", r.text)
-        for path in ("/static/app.js", "/static/extras.js", "/static/app.css", "/static/vendor/xterm.min.js"):
+        for path in ("/static/grid.js", "/static/app.js", "/static/extras.js", "/static/app.css", "/static/vendor/xterm.min.js"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
 
     # -- paste-image --------------------------------------------------------
