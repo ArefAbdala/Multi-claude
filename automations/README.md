@@ -135,6 +135,9 @@ configured schedule. Logs land in the same `runs/` folders, so they appear in th
 Multi-Claude UI when it is open later.
 
 A shared `.running.lock` file prevents both paths from firing the same automation at once.
+The runner creates it atomically, so two runs that start together can't both get it, and a
+lock left by a process that has exited is taken over. If a run breaks off partway, the runner
+stops Claude and still records the exit code.
 
 ## Tests
 
@@ -148,8 +151,12 @@ A shared `.running.lock` file prevents both paths from firing the same automatio
   terminal or call the API (see `origin_guard.py`).
 - `tests/test_server.py` checks that every automation route that writes, runs or deletes
   refuses a request without the page's token.
-- `tests/test_run_automation.py` checks the standalone runner, starting with its refusal
-  of slugs like `../x` that would reach outside `automations/`.
+- `tests/test_run_automation.py` checks the standalone runner: it refuses slugs like `../x`
+  that would reach outside `automations/`, and a run that breaks off partway stops Claude,
+  records the exit code and releases the lock.
+- `tests/test_engine_files.py` checks the lock file (one winner when runs start together,
+  stale locks taken over), the Windows-safe process check, and that config and state files
+  are written whole or not at all.
 
 Run them from the repo root (the cwd and config tests need the packages in
 `requirements.txt`, which install on any OS):

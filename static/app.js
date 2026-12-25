@@ -30,7 +30,8 @@ function esc(text) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function updatePanelStatus(panel, text, cls) {
@@ -2162,7 +2163,8 @@ function autoShowRun(slug, runId) {
     document.getElementById('rv-info').textContent = fmtStamp(m.started) + ' · ' + m.trigger + ' · ' +
       (m.permission_mode || '') + ' · ' + fmtDur(m) + (typeof m.cost_usd === 'number' ? ' · $' + m.cost_usd.toFixed(3) : '');
     document.getElementById('rv-actions').innerHTML = m.status === 'running'
-      ? '<button class="abtn small danger" onclick="autoStopRun(\'' + esc(slug) + '\',\'' + esc(runId) + '\')">■ Stop</button>' : '';
+      ? '<button class="abtn small danger" data-slug="' + esc(slug) + '" data-run="' + esc(runId) +
+        '" onclick="autoStopRun(this.dataset.slug, this.dataset.run)">■ Stop</button>' : '';
     document.getElementById('rv-result').innerHTML = m.result
       ? '<div class="run-result"><b>Result</b>\n' + esc(m.result) + '</div>' : '';
     if (m.status === 'running') wasRunning = true;
@@ -2171,7 +2173,7 @@ function autoShowRun(slug, runId) {
 }
 
 function autoStopRun(slug, runId) {
-  apiJson('POST', '/api/automations/' + encodeURIComponent(slug) + '/runs/' + runId + '/stop').catch(function(e) { alert(e.message); });
+  apiJson('POST', '/api/automations/' + encodeURIComponent(slug) + '/runs/' + encodeURIComponent(runId) + '/stop').catch(function(e) { alert(e.message); });
 }
 
 // ── Builder: "ask Claude to automate X" ───────────────────────────────────────
@@ -2213,7 +2215,9 @@ function showBuild(meta) {
     pill.innerHTML = m.status === 'running' ? '<span class="pill run">Claude is building…</span>' : runPill(m.status);
     document.getElementById('bb-result').innerHTML = m.result ? '<div class="build-result">' + esc(m.result) + '</div>' : '';
     document.getElementById('bb-created').innerHTML = (m.created || []).map(function(s) {
-      return '<button class="abtn small primary" onclick="autoSelect(\'' + esc(s) + '\')">Open ' + esc(s) + ' →</button>';
+      // The name travels in a data attribute, not inside the onclick string, so a quote can't break it.
+      return '<button class="abtn small primary" data-slug="' + esc(s) +
+        '" onclick="autoSelect(this.dataset.slug)">Open ' + esc(s) + ' →</button>';
     }).join('');
     if (m.status === 'running') wasRunning = true;
     else if (wasRunning) {

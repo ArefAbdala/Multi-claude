@@ -230,28 +230,52 @@ def _source_label(path: Path, roots: list[Path]) -> str:
 class _LogFile:
     """Incrementally parsed log file: only new bytes are read on each refresh."""
 
+    _MARK = 64  # bytes kept from the start and from just before the offset, to spot a rewrite
+
     def __init__(self, path: Path):
         self.path = path
         self.offset = 0
         self.partial = b""
         self.records: dict[str, dict] = {}   # message id -> {counts..., "ts"}
         self.last_prompt: datetime | None = None
+        self.stamp: tuple | None = None      # (size, mtime_ns, inode) at the last read
+        self.head = b""                      # first bytes of the file as read so far
+        self.tail = b""                      # the bytes just before self.offset
+
+    def _rewritten(self, fh, st) -> bool:
+        """True when the file is no longer the one read so far plus new lines at the end."""
+        if st.st_size < self.offset:
+            return True
+        if self.stamp and st.st_ino and self.stamp[2] and st.st_ino != self.stamp[2]:
+            return True  # replaced by a new file (inode / NTFS file id changed)
+        fh.seek(0)
+        if fh.read(len(self.head)) != self.head:
+            return True
+        fh.seek(self.offset - len(self.tail))
+        return fh.read(len(self.tail)) != self.tail
 
     def refresh(self) -> None:
         try:
-            size = self.path.stat().st_size
+            st = self.path.stat()
         except OSError:
             return
-        if size < self.offset:  # rewritten/truncated: start over
-            self.__init__(self.path)
-        if size == self.offset:
+        stamp = (st.st_size, st.st_mtime_ns, st.st_ino)
+        if stamp == self.stamp:
             return
         try:
             with open(self.path, "rb") as fh:
+                if self.offset and self._rewritten(fh, st):  # same size or larger, but new content
+                    self.__init__(self.path)
                 fh.seek(self.offset)
                 chunk = fh.read()
         except OSError:
             return
+        self.stamp = stamp
+        if not chunk:
+            return
+        if len(self.head) < self._MARK:
+            self.head = (self.head + chunk)[:self._MARK]
+        self.tail = (self.tail + chunk)[-self._MARK:]
         self.offset += len(chunk)
         data = self.partial + chunk
         lines = data.split(b"\n")
