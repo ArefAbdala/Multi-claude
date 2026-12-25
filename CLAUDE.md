@@ -13,7 +13,7 @@ Every time code is changed, you MUST complete ALL of these steps in order before
 ## Layout
 
 - `multi_claude.py` is the server only. The UI lives in `static/` (`index.html`, `app.css`, `app.js`, `extras.js`); edit those, not Python strings.
-- Calls that write to a terminal or to disk need the `X-MC-Token` header (`API_TOKEN`); `app.js` adds it to `POST /api/panels/*`.
+- Every route that writes to a terminal or disk, starts a run or restarts the app (any POST, PUT or DELETE) needs the `X-MC-Token` header (`API_TOKEN`); `app.js` adds it to every non-GET call. New write routes must call `_require_token` (or use `dependencies=TOKEN` in `automation_engine.py`), and `tests/test_server.py` should check they refuse a request with no token.
 
 ## Automations
 

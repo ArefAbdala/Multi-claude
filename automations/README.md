@@ -146,6 +146,10 @@ A shared `.running.lock` file prevents both paths from firing the same automatio
   errors in the Automations tab and is never scheduled.
 - `tests/test_origin_guard.py` checks that only the app's own localhost page can open a
   terminal or call the API (see `origin_guard.py`).
+- `tests/test_server.py` checks that every automation route that writes, runs or deletes
+  refuses a request without the page's token.
+- `tests/test_run_automation.py` checks the standalone runner, starting with its refusal
+  of slugs like `../x` that would reach outside `automations/`.
 
 Run them from the repo root (the cwd and config tests need the packages in
 `requirements.txt`, which install on any OS):

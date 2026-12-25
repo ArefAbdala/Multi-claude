@@ -166,6 +166,50 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/panels/zz/inject", json={"text": "a"},
                                           headers=self.tok).status_code, 404)
 
+    # -- every write route needs the token ---------------------------------
+    def test_queue_and_restart_need_the_token(self):
+        url = "/api/panels/p1/queue"
+        with mock.patch.object(mc.os, "execv") as execv:
+            self.assertEqual(self.client.post("/restart").status_code, 403)
+            self.assertEqual(self.client.post("/restart", headers={"X-MC-Token": "wrong"}).status_code, 403)
+        execv.assert_not_called()
+        self.assertEqual(self.client.post(url, json={"text": "hi"}).status_code, 403)
+        self.assertNotIn("p1", mc._panel_queues)
+        r = self.client.post(url, json={"text": "hi"}, headers=self.tok)
+        self.assertEqual(r.status_code, 200)
+        self.addCleanup(mc._panel_queues.pop, "p1", None)
+        self.assertEqual(self.client.delete(url).status_code, 403)
+        self.assertEqual(len(mc._panel_queues["p1"]), 1)
+        self.assertEqual(self.client.delete(url, headers=self.tok).status_code, 200)
+        self.assertEqual(len(mc._panel_queues["p1"]), 0)
+
+    def test_automation_write_routes_need_the_token(self):
+        routes = [("post", "/api/automations/build"), ("post", "/api/automations"),
+                  ("post", "/api/automations/sync-schedules"), ("put", "/api/automations/no-such-auto"),
+                  ("delete", "/api/automations/no-such-auto"), ("post", "/api/automations/no-such-auto/run"),
+                  ("post", "/api/automations/no-such-auto/approve"),
+                  ("post", "/api/automations/no-such-auto/skip"),
+                  ("post", "/api/automations/no-such-auto/runs/20261225-120000-abcd/stop")]
+        with mock.patch.object(mc.automation_engine, "write_config") as write, \
+             mock.patch.object(mc.automation_engine, "start_run") as start, \
+             mock.patch.object(mc.automation_engine, "_launch") as launch:
+            for method, url in routes:
+                for headers in ({}, {"X-MC-Token": "wrong"}):
+                    r = getattr(self.client, method)(url, headers=headers)
+                    self.assertEqual(r.status_code, 403, f"{method} {url} {headers}")
+        write.assert_not_called()
+        start.assert_not_called()
+        launch.assert_not_called()
+        # With the token the request gets past the check (this automation does not exist).
+        self.assertEqual(self.client.delete("/api/automations/no-such-auto", headers=self.tok).status_code, 404)
+        # Reading needs no token.
+        self.assertEqual(self.client.get("/api/automations").status_code, 200)
+
+    def test_automation_routes_fail_closed_without_a_checker(self):
+        with mock.patch.object(mc.automation_engine, "_token_check", None):
+            r = self.client.delete("/api/automations/no-such-auto", headers=self.tok)
+        self.assertEqual(r.status_code, 403)
+
     # -- origin guard still applies to the new routes -----------------------
     def test_other_websites_are_refused(self):
         r = self.client.post("/api/panels/p1/paste-image", content=PNG,

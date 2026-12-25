@@ -69,6 +69,7 @@ python run_automation.py --remove-schedules  # remove them again
 - `multi_claude.py`: the web server (terminals, API)
 - `static/`: the browser UI (`index.html`, `app.css`, `app.js`, `extras.js`) and a local copy of xterm.js in `vendor/`, so the app works offline
 - `origin_guard.py`: lets only the app's own localhost page use the API and terminals
+  (every POST, PUT and DELETE also needs the page's per-run token, so other programs on the PC can't drive the app)
 - `token_usage.py`: reads Claude Code's session logs to count tokens for the token bar
 - `automation_engine.py`: automation runner, scheduler, approvals and the `/api/automations/*` endpoints
 - `run_automation.py`: standalone runner used by Windows Task Scheduler

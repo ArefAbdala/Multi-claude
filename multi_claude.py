@@ -201,7 +201,7 @@ def enqueue_for_panel_name(name: str, text: str, source: str):
     return pid
 
 
-automation_engine.configure(CLAUDE_CLI, enqueue_for_panel_name)
+automation_engine.configure(CLAUDE_CLI, enqueue_for_panel_name, _require_token)
 
 
 @app.get("/api/queues")
@@ -214,6 +214,7 @@ async def get_queues():
 
 @app.post("/api/panels/{panel_id}/queue")
 async def queue_add(panel_id: str, request: Request):
+    _require_token(request)
     body = await request.json()
     texts = body.get("texts") or ([body["text"]] if body.get("text") else [])
     texts = [str(t).strip() for t in texts if str(t).strip()]
@@ -227,7 +228,8 @@ async def queue_add(panel_id: str, request: Request):
 
 
 @app.delete("/api/panels/{panel_id}/queue")
-async def queue_clear(panel_id: str, item_id: str = ""):
+async def queue_clear(panel_id: str, request: Request, item_id: str = ""):
+    _require_token(request)
     with _state_lock:
         q = _panel_queues.get(panel_id)
         if q is not None:
@@ -446,8 +448,9 @@ async def paste_image(panel_id: str, request: Request):
 
 
 @app.post("/restart")
-async def restart_server():
+async def restart_server(request: Request):
     """Pull from git then restart the entire application process."""
+    _require_token(request)
     async def _do_restart():
         await asyncio.sleep(0.5)
         repo_dir = str(Path(__file__).parent)
