@@ -26,8 +26,9 @@ import time
 import uuid
 from pathlib import Path
 
-# One shared copy: the server and this runner must pick the same working folder.
-from automation_engine import _resolve_cwd
+# One shared copy: the server and this runner must pick the same working folder,
+# check a run's lock the same way and write their files the same way.
+from automation_engine import _resolve_cwd, acquire_lock, atomic_write_text
 
 # ── Paths (mirror automation_engine.py) ───────────────────────────────────────
 
@@ -141,29 +142,9 @@ def _lock_path(slug: str) -> Path:
     return _slug_dir(slug) / ".running.lock"
 
 
-def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
-
-
 def _acquire_lock(slug: str, run_id: str) -> bool:
-    """Write lock file. Returns False if another process already holds it."""
-    lock = _lock_path(slug)
-    if lock.exists():
-        try:
-            existing = json.loads(lock.read_text(encoding="utf-8"))
-            if _pid_alive(existing.get("pid", 0)):
-                return False   # live process holds the lock
-        except Exception:
-            pass   # stale / corrupt lock — take it over
-    lock.write_text(
-        json.dumps({"pid": os.getpid(), "run_id": run_id, "started": time.time()}),
-        encoding="utf-8",
-    )
-    return True
+    """Take the lock file. Returns False if another live process already holds it."""
+    return acquire_lock(_lock_path(slug), run_id)
 
 
 def _release_lock(slug: str) -> None:
@@ -262,31 +243,52 @@ def run_automation(slug: str, trigger: str = "manual") -> int:
               file=sys.stderr)
         return 0
 
-    slug_d = _slug_dir(slug)
-    runs_dir = slug_d / "runs"
+    try:
+        return _run_locked(slug, run_id, cfg, trigger)
+    finally:
+        _release_lock(slug)   # whatever happened, never leave the lock behind
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Stop claude and anything it started."""
+    if proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                       capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    else:
+        proc.kill()
+
+
+def _run_locked(slug: str, run_id: str, cfg: dict, trigger: str) -> int:
+    """The run itself, called while this process holds the lock."""
+    runs_dir = _slug_dir(slug) / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)
     log_path = runs_dir / f"{run_id}.log"
     meta_path = runs_dir / f"{run_id}.json"
 
     cwd = _resolve_cwd(cfg.get("cwd", "."), cfg.get("_base"))
     if not cwd.is_dir():
-        _release_lock(slug)
         print(f"ERROR: working directory does not exist: {cwd}", file=sys.stderr)
         return 1
 
+    cmd = _claude_cmd(cfg["model"], cfg["permission_mode"])
     meta = {
         "id": run_id, "slug": slug, "trigger": trigger, "status": "running",
         "started": time.time(), "finished": None, "model": cfg["model"],
         "permission_mode": cfg["permission_mode"], "target": cfg["target"],
         "cwd": str(cwd),
     }
-    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
-    cmd = _claude_cmd(cfg["model"], cfg["permission_mode"])
+    def save_meta() -> None:
+        atomic_write_text(meta_path, json.dumps(meta, indent=2))
+
+    save_meta()
     env = os.environ.copy()
     env.pop("CLAUDECODE", None)
     env["MULTI_CLAUDE_AUTOMATION"] = slug
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    error: BaseException | None = None
 
     with open(log_path, "w", encoding="utf-8") as lf:
         def w(line: str) -> None:
@@ -305,8 +307,7 @@ def run_automation(slug: str, trigger: str = "manual") -> int:
         except Exception as e:
             w(f"✗ Failed to start claude: {e}")
             meta.update(status="failed", error=str(e), finished=time.time())
-            meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
-            _release_lock(slug)
+            save_meta()
             return 1
 
         timed_out = False
@@ -314,13 +315,7 @@ def run_automation(slug: str, trigger: str = "manual") -> int:
         def _on_timeout():
             nonlocal timed_out
             timed_out = True
-            if sys.platform == "win32":
-                subprocess.run(
-                    ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                    capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
-                )
-            else:
-                proc.kill()
+            _kill_tree(proc)
 
         timer = threading.Timer(float(cfg["timeout_minutes"]) * 60, _on_timeout)
         timer.daemon = True
@@ -339,24 +334,34 @@ def run_automation(slug: str, trigger: str = "manual") -> int:
                 except json.JSONDecodeError:
                     w(line)
             proc.wait()
-        except Exception as e:
-            w(f"✗ Runner error: {e}")
+        except BaseException as e:   # includes Ctrl+C: the run must still be stopped and recorded
+            error = e
+            w(f"✗ Runner error: {e or type(e).__name__}")
         finally:
             timer.cancel()
+            # A run that broke off partway must not leave claude running on its own.
+            _kill_tree(proc)
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                w("✗ claude did not exit after being stopped")
 
-    meta["exit_code"] = proc.returncode
-    meta["finished"] = time.time()
-    if timed_out:
-        meta["status"] = "timeout"
-        with open(log_path, "a", encoding="utf-8") as lf:
-            lf.write(f"[{time.strftime('%H:%M:%S')}] ✗ Timed out after {cfg['timeout_minutes']} min\n")
-    elif proc.returncode == 0 and not meta.get("is_error"):
-        meta["status"] = "ok"
-    else:
-        meta["status"] = "failed"
+        meta["exit_code"] = proc.returncode
+        meta["finished"] = time.time()
+        if timed_out:
+            meta["status"] = "timeout"
+            w(f"✗ Timed out after {cfg['timeout_minutes']} min")
+        elif error is not None:
+            meta["status"] = "failed"
+            meta["error"] = str(error) or type(error).__name__
+        elif proc.returncode == 0 and not meta.get("is_error"):
+            meta["status"] = "ok"
+        else:
+            meta["status"] = "failed"
+        save_meta()
 
-    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    _release_lock(slug)
+    if isinstance(error, KeyboardInterrupt):
+        raise error
 
     # Prune old runs (keep last 50)
     for f in sorted(runs_dir.glob("*.json"), reverse=True)[50:]:

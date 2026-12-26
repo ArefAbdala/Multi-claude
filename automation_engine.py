@@ -273,6 +273,20 @@ def read_config(slug: str) -> dict:
     return cfg
 
 
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write a file so a crash never leaves it half-written: temp file in the same folder, then os.replace."""
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def write_config(slug: str, cfg: dict) -> None:
     d = _slug_dir(slug)
     d.mkdir(parents=True, exist_ok=True)
@@ -281,9 +295,8 @@ def write_config(slug: str, cfg: dict) -> None:
     for k, v in cfg.items():           # keep unknown keys the user/Claude added
         if k not in data and k not in ("prompt", "slug", "errors", "_base"):
             data[k] = v
-    (d / "automation.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    (d / "prompt.md").write_text(prompt if prompt.endswith("\n") or not prompt else prompt + "\n",
-                                 encoding="utf-8")
+    atomic_write_text(d / "automation.json", json.dumps(data, indent=2) + "\n")
+    atomic_write_text(d / "prompt.md", prompt if prompt.endswith("\n") or not prompt else prompt + "\n")
 
 
 def _read_state(slug: str) -> dict:
@@ -294,7 +307,7 @@ def _read_state(slug: str) -> dict:
 
 
 def _write_state(slug: str, state: dict) -> None:
-    (_slug_dir(slug) / ".state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+    atomic_write_text(_slug_dir(slug) / ".state.json", json.dumps(state, indent=2))
 
 
 # ── Runs ──────────────────────────────────────────────────────────────────────
@@ -310,7 +323,7 @@ def _new_run_id() -> str:
 def _write_meta(slug: str, meta: dict) -> None:
     rd = _runs_dir(slug)
     rd.mkdir(parents=True, exist_ok=True)
-    (rd / f"{meta['id']}.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    atomic_write_text(rd / f"{meta['id']}.json", json.dumps(meta, indent=2))
 
 
 def read_meta(slug: str, run_id: str) -> dict:
@@ -358,12 +371,102 @@ def _lock_path(slug: str) -> Path:
         return AUTOMATIONS_DIR / slug / ".running.lock"
 
 
-def _pid_alive(pid: int) -> bool:
+def _pid_alive(pid) -> bool:
+    """True when a process with this id is running.
+
+    Not os.kill(pid, 0): on Windows signal 0 is CTRL_C_EVENT, so that call sends Ctrl+C
+    instead of checking, and its error made a live run look stale. Windows asks the
+    process for its exit code instead; other systems use the usual signal-0 probe.
+    """
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED: it exists, we may not look
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
-        return True
+    except PermissionError:
+        return True   # exists, owned by another user
     except OSError:
         return False
+    return True
+
+
+def acquire_lock(lock: Path, run_id: str) -> bool:
+    """Take a run's lock file. False when a live process already holds it.
+
+    The file is created with O_EXCL, so of two runs starting together only one wins.
+    A lock left by a dead process is removed only by whoever holds the short-lived
+    "<lock>.takeover" file, and only after reading it again as stale, so two runs
+    can't both clear it and both start.
+    """
+    payload = json.dumps({"pid": os.getpid(), "run_id": run_id, "started": time.time()})
+    for _ in range(5):
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(payload)
+            return True
+        state = _lock_state(lock)
+        if state == "live":
+            return False
+        if state == "missing":
+            continue                                     # released meanwhile: try again
+        takeover = lock.with_name(lock.name + ".takeover")
+        started = _mtime(takeover)
+        if started and time.time() - started > 30:      # left behind by a crash
+            takeover.unlink(missing_ok=True)
+        try:
+            os.close(os.open(takeover, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+        except FileExistsError:
+            return False                                 # another run is taking it over
+        try:
+            # Only a takeover holder removes a lock, so a lock read as stale now stays that file
+            # until we remove it; a missing or live one is left alone.
+            state = _lock_state(lock)
+            if state == "live":
+                return False
+            if state == "stale":
+                lock.unlink(missing_ok=True)
+        finally:
+            takeover.unlink(missing_ok=True)
+    return False
+
+
+def _lock_state(lock: Path) -> str:
+    """"live" while its process runs (or for a few seconds while it is being written), else "stale" or "missing"."""
+    try:
+        held = json.loads(lock.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "missing"
+    except Exception:  # half-written by a run that is starting, or corrupt
+        return "live" if time.time() - _mtime(lock) < 5 else "stale"
+    return "live" if isinstance(held, dict) and _pid_alive(held.get("pid")) else "stale"
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def is_running(slug: str) -> bool:

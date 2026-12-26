@@ -373,25 +373,48 @@ _trust_lock = threading.Lock()
 
 
 def trust_folder(folder: str) -> None:
-    """Mark a folder as trusted in ~/.claude.json so Claude skips the trust prompt."""
+    """Mark a folder as trusted in ~/.claude.json so Claude skips the trust prompt.
+
+    Claude Code writes this file too. So the new version goes to a temp file first, and
+    just before swapping it in the file is read again: if Claude changed it meanwhile,
+    the edit starts over from Claude's version instead of overwriting it.
+    """
     cfg_path = Path.home() / ".claude.json"
+    tmp = cfg_path.with_name(cfg_path.name + ".mc-tmp")
+    # Claude keys projects by path with forward slashes on Windows
+    key = folder.replace("\\", "/")
     try:
         with _trust_lock:
-            cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
-            projects = cfg.setdefault("projects", {})
-            # Claude keys projects by path with forward slashes on Windows
-            key = folder.replace("\\", "/")
-            entry = projects.get(key)
-            if entry is None:
-                entry = projects.get(folder)
-            if entry is None:
-                entry = projects[key] = {}
-            if entry.get("hasTrustDialogAccepted") is True:
-                return
-            entry["hasTrustDialogAccepted"] = True
-            tmp = cfg_path.with_name(cfg_path.name + ".mc-tmp")
-            tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-            os.replace(tmp, cfg_path)
+            try:
+                for attempt in range(5):
+                    if attempt:
+                        time.sleep(0.1)
+                    before = cfg_path.read_bytes() if cfg_path.exists() else None
+                    try:
+                        cfg = json.loads(before) if before is not None else {}
+                    except ValueError:
+                        continue  # empty or half-written: Claude may be writing it right now
+                    if not isinstance(cfg, dict):
+                        raise ValueError("~/.claude.json does not hold an object")
+                    projects = cfg.setdefault("projects", {})
+                    entry = projects.get(key)
+                    if entry is None:
+                        entry = projects.get(folder)
+                    if entry is None:
+                        entry = projects[key] = {}
+                    if entry.get("hasTrustDialogAccepted") is True:
+                        return
+                    entry["hasTrustDialogAccepted"] = True
+                    tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+                    now = cfg_path.read_bytes() if cfg_path.exists() else None
+                    if now != before:
+                        continue  # changed since we read it: redo from the new version
+                    os.replace(tmp, cfg_path)
+                    return
+                log.warning("could not pre-trust %s: ~/.claude.json kept changing or could not be read", folder)
+            finally:
+                with contextlib.suppress(OSError):
+                    tmp.unlink(missing_ok=True)
     except Exception as e:  # never block a session over this
         log.warning("could not pre-trust %s: %s", folder, e)
 

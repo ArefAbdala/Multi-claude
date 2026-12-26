@@ -138,6 +138,26 @@ class TrackerTests(unittest.TestCase):
             fh.write(json.dumps(reply("b", 2, out=7))[20:] + "\n")
         self.assertEqual(self.snap()["panels"]["p1"]["session"]["tokens"], 12)
 
+    def test_log_rewritten_at_the_same_size_is_read_again(self):
+        write_log(self.log, [prompt("hi", 0), reply("a", 1, out=5)])
+        self.assertEqual(self.snap()["panels"]["p1"]["session"]["tokens"], 5)
+        size = self.log.stat().st_size
+        write_log(self.log, [prompt("hi", 0), reply("z", 1, out=7)])  # same length, new content
+        self.assertEqual(self.log.stat().st_size, size)
+        st = self.log.stat()
+        os.utime(self.log, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+        p = self.snap()["panels"]["p1"]
+        self.assertEqual(p["session"]["tokens"], 7)
+        self.assertEqual(p["session"]["messages"], 1)
+
+    def test_log_rewritten_larger_drops_the_old_counts(self):
+        write_log(self.log, [prompt("hi", 0), reply("a", 1, out=5)])
+        self.assertEqual(self.snap()["panels"]["p1"]["session"]["tokens"], 5)
+        write_log(self.log, [prompt("hello there", 0), reply("b", 1, out=3), reply("c", 2, out=4)])
+        p = self.snap()["panels"]["p1"]
+        self.assertEqual(p["session"]["tokens"], 7)
+        self.assertEqual(p["session"]["messages"], 2)
+
     def test_today_counts_only_local_today_and_all_logs(self):
         yesterday = NOW - timedelta(days=1)
         write_log(self.log, [reply("old", 0, out=1000, base=yesterday), reply("a", 0, out=5)])
