@@ -196,6 +196,7 @@ function createPanel(panelId, projectDir, model, name, flags, sessionId, insertA
       '<span class="title" ondblclick="renamePanel(\'' + panelId + '\', event)" title="Double-click to rename this panel">' + esc(displayName) + '</span>' +
       '<span class="tok" title="Tokens used in this session">&mdash;</span>' +
       '<span class="status disconnected" title="WebSocket connection status to the terminal process">connecting</span>' +
+      '<button class="hdr-btn ack-btn" onclick="acknowledgePanel(\'' + panelId + '\'); event.stopPropagation();" title="Acknowledge: Claude is ready \u2014 stop the blinking">\u2713</button>' +
       '<button class="hdr-btn q-btn" onclick="openQueue(\'' + panelId + '\'); event.stopPropagation();" title="Prompt queue: line up prompts that are sent one by one when this session is idle">\u2630<span class="q-count"></span></button>' +
       '<button class="hdr-btn" onclick="pasteClipboardImage(\'' + panelId + '\'); event.stopPropagation();" title="Paste the image on your clipboard into this session (or press Ctrl+V, or drop an image file here)">\u{1F5BC}</button>' +
       '<button class="hdr-btn" onclick="syncContext(\'' + panelId + '\'); event.stopPropagation();" title="Sync context from other sessions">\u21C4</button>' +
@@ -218,6 +219,9 @@ function createPanel(panelId, projectDir, model, name, flags, sessionId, insertA
     e.preventDefault();
     openPanelMenu(panelId, e);
   }, true);
+
+  // Any click on a blinking panel acknowledges it
+  el.addEventListener('mousedown', function() { acknowledgePanel(panelId); }, true);
 
   // Click header to focus
   el.querySelector('.panel-header').addEventListener('click', function() {
@@ -435,6 +439,11 @@ function renamePanel(panelId, event) {
       panel.ws.send(JSON.stringify({ type: 'set_name', name: panel.name }));
     }
   }
+}
+
+function acknowledgePanel(panelId) {
+  const panel = panels.find(function(p) { return p.id === panelId; });
+  if (panel && window.clearAttention) clearAttention(panel);
 }
 
 function toggleMaximize(panelId) {

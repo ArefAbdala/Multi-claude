@@ -161,6 +161,8 @@
   }
   #panels.has-maximized .panel:not(.maximized) { display: none; }
   .panel.ext-hidden { display: none; }
+  .panel-header .ack-btn { display: none; color: var(--ok); font-weight: 700; }
+  .panel.needs-ack .ack-btn { display: inline-block; background: rgba(74,222,128,0.12); }
   .panel-header .ext-btns { display: inline-flex; flex-shrink: 0; }
   .panel-header .ext-btn { width: 20px; }
   .panel-header .ext-reset, .panel-header .ext-undo { display: none; }

@@ -41,7 +41,10 @@ function syncGreenFlash(now) {
   var anyWorking = panels.some(function(p) { return panelIsWorking(p, now); });
   var host = document.getElementById('panels');
   if (host) host.classList.toggle('any-working', anyWorking);
-  panels.forEach(function(p) { p.element.classList.toggle('attention', !!p.attention && !anyWorking); });
+  panels.forEach(function(p) {
+    p.element.classList.toggle('attention', !!p.attention && !anyWorking);
+    p.element.classList.toggle('needs-ack', !!p.attention);
+  });
 }
 
 function userIsLooking(panel) {
