@@ -65,8 +65,13 @@ def _external_repo_dirs() -> list[Path]:
 
 
 def _slug_dir(slug: str) -> Path:
+    # Same rule as the server: a name like "../x" must never reach outside automations/
+    if not SLUG_RE.match(slug):
+        sys.exit(f"Invalid automation id: {slug!r}")
     if SLUG_SEP in slug:
         prefix, _, inner = slug.partition(SLUG_SEP)
+        if not SLUG_RE.match(inner):
+            sys.exit(f"Invalid automation id: {slug!r}")
         for repo_dir in _external_repo_dirs():
             if _repo_prefix(repo_dir.name) == prefix:
                 return repo_dir / "automations" / inner

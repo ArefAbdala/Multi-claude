@@ -1,9 +1,10 @@
-// Calls that write into a terminal or to disk carry this run's secret (see API_TOKEN in multi_claude.py).
+// Every call to this server that is not a GET carries this run's secret (see API_TOKEN in multi_claude.py).
 const MC_TOKEN = (document.querySelector('meta[name="mc-token"]') || {}).content || '';
 const _nativeFetch = window.fetch.bind(window);
 window.fetch = function(url, opts) {
   opts = opts || {};
-  if (typeof url === 'string' && url.indexOf('/api/panels/') === 0 && opts.method === 'POST') {
+  var method = (opts.method || 'GET').toUpperCase();
+  if (typeof url === 'string' && url.charAt(0) === '/' && url.charAt(1) !== '/' && method !== 'GET' && method !== 'HEAD') {
     opts.headers = Object.assign({}, opts.headers, { 'X-MC-Token': MC_TOKEN });
   }
   return _nativeFetch(url, opts);

@@ -33,7 +33,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 log = logging.getLogger("multi_claude.automation")
 
@@ -71,12 +71,15 @@ _events: list[dict] = []             # recent scheduler events (for the UI)
 _claude_cli: Optional[str] = None
 # Callback provided by multi_claude.py: (panel_name, text, source) -> panel_id | None
 _panel_sender: Optional[Callable[[str, str, str], Optional[str]]] = None
+# Callback provided by multi_claude.py: raises 403 unless the request carries this run's API token
+_token_check: Optional[Callable[[Request], None]] = None
 
 
-def configure(claude_cli: Optional[str], panel_sender) -> None:
-    global _claude_cli, _panel_sender
+def configure(claude_cli: Optional[str], panel_sender, token_check=None) -> None:
+    global _claude_cli, _panel_sender, _token_check
     _claude_cli = claude_cli
     _panel_sender = panel_sender
+    _token_check = token_check
     AUTOMATIONS_DIR.mkdir(exist_ok=True)
     _write_panel_instructions()
 
@@ -86,6 +89,19 @@ def _event(kind: str, slug: str, detail: str = "") -> None:
         _events.append({"t": time.time(), "kind": kind, "slug": slug, "detail": detail})
         del _events[:-100]
     log.info("[automation:%s] %s %s", kind, slug, detail)
+
+
+def require_token(request: Request) -> None:
+    """Routes that write files or start Claude need the page's API token (X-MC-Token).
+
+    Fails closed: with no checker configured, every such request is refused.
+    """
+    if _token_check is None:
+        raise HTTPException(status_code=403, detail="Missing or wrong API token")
+    _token_check(request)
+
+
+TOKEN = [Depends(require_token)]
 
 
 # ── Config / state files ──────────────────────────────────────────────────────
@@ -712,7 +728,7 @@ Your job is to DEFINE the automation, not to perform the task now.
 """
 
 
-@router.post("/api/automations/build")
+@router.post("/api/automations/build", dependencies=TOKEN)
 async def build_automation(request: Request):
     body = await request.json()
     text = str(body.get("request", "")).strip()
@@ -791,7 +807,7 @@ async def get_automations():
     }
 
 
-@router.post("/api/automations")
+@router.post("/api/automations", dependencies=TOKEN)
 async def create_automation(request: Request):
     body = await request.json()
     name = str(body.get("name", "")).strip() or "New automation"
@@ -801,7 +817,7 @@ async def create_automation(request: Request):
     return {"slug": slug}
 
 
-@router.post("/api/automations/sync-schedules")
+@router.post("/api/automations/sync-schedules", dependencies=TOKEN)
 async def _sync_schedules_route():
     """Register all enabled scheduled automations with Windows Task Scheduler."""
     if sys.platform != "win32":
@@ -832,7 +848,7 @@ async def get_automation(slug: str):
     return out
 
 
-@router.put("/api/automations/{slug}")
+@router.put("/api/automations/{slug}", dependencies=TOKEN)
 async def save_automation(slug: str, request: Request):
     read_config(slug)  # 404 if missing
     body = await request.json()
@@ -849,7 +865,7 @@ async def save_automation(slug: str, request: Request):
     return _summary(slug)
 
 
-@router.delete("/api/automations/{slug}")
+@router.delete("/api/automations/{slug}", dependencies=TOKEN)
 async def delete_automation(slug: str):
     d = _slug_dir(slug)
     if slug == BUILDER_SLUG or not (d / "automation.json").exists():
@@ -860,7 +876,7 @@ async def delete_automation(slug: str):
     return {"ok": True}
 
 
-@router.post("/api/automations/{slug}/run")
+@router.post("/api/automations/{slug}/run", dependencies=TOKEN)
 async def run_automation(slug: str):
     meta = start_run(slug, "manual")
     state = _read_state(slug)
@@ -869,7 +885,7 @@ async def run_automation(slug: str):
     return meta
 
 
-@router.post("/api/automations/{slug}/approve")
+@router.post("/api/automations/{slug}/approve", dependencies=TOKEN)
 async def approve_automation(slug: str):
     state = _read_state(slug)
     if not state.get("pending"):
@@ -880,7 +896,7 @@ async def approve_automation(slug: str):
     return meta
 
 
-@router.post("/api/automations/{slug}/skip")
+@router.post("/api/automations/{slug}/skip", dependencies=TOKEN)
 async def skip_automation(slug: str):
     state = _read_state(slug)
     state.pop("pending", None)
@@ -903,7 +919,7 @@ async def get_run(slug: str, run_id: str, offset: int = 0):
     return {"meta": meta, "log": text, "offset": size}
 
 
-@router.post("/api/automations/{slug}/runs/{run_id}/stop")
+@router.post("/api/automations/{slug}/runs/{run_id}/stop", dependencies=TOKEN)
 async def stop_automation_run(slug: str, run_id: str):
     read_meta(slug, run_id)
     if not stop_run(run_id):
