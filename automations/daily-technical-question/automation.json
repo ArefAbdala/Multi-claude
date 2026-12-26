@@ -1,0 +1,14 @@
+{
+  "name": "Daily technical question",
+  "description": "Every day at 08:00, emails the owner one new fundamentals question (fluid mechanics, structures, mechanical engineering) via SMTP using send_email.py. Recipient and SMTP login are in git-ignored recipient.txt and smtp.json. No interactive login needed.",
+  "enabled": false,
+  "cwd": ".",
+  "model": "sonnet",
+  "permission_mode": "bypassPermissions",
+  "high_impact": false,
+  "schedule": {
+    "daily_at": "08:00"
+  },
+  "target": "headless",
+  "timeout_minutes": 10
+}

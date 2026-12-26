@@ -12,3 +12,7 @@ automations/.generated/
 
 # Extra Claude log folders to count in the token bar's Today total (see token_usage.py)
 token_sources.json
+# Personal data for the daily-technical-question automation
+automations/daily-technical-question/recipient.txt
+automations/daily-technical-question/history.md
+automations/daily-technical-question/smtp.json
